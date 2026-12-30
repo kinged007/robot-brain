@@ -43,7 +43,8 @@ function setup(script: Chunk[], rate = RATE) {
         flushWake = false;
         return native(keyword);
       }
-      current = Math.round(samples[0] * 1000);
+      // A restarted stream also gets earlier audio, so the last sample names the chunk.
+      current = Math.round(samples[samples.length - 1] * 1000);
       calls.push(`spot ${current}`);
       flushWake = Boolean(script[current]?.flushWake);
       return native(script[current]?.wake ? 'HEY_ROBOT' : null);
@@ -52,6 +53,7 @@ function setup(script: Chunk[], rate = RATE) {
       speechLengths.push(samples.length);
       return native(Boolean(script[current]?.speech));
     },
+    restartSpotter: () => native(undefined),
     reset: () => {
       calls.push('reset');
       return native(undefined);
@@ -249,6 +251,7 @@ test('a failed native call is reported and the audio stays in the capture', asyn
     {
       spot: () => Promise.reject(new Error('native')),
       isSpeech: async () => false,
+      restartSpotter: async () => {},
       reset: async () => {},
     },
     (error) => t.errors.push(error),

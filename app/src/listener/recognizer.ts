@@ -69,8 +69,12 @@ export const recognizer: Recognizer = {
     check(result, 'Voice activity detection');
     return result.isSpeechDetected;
   },
-  // resetKwsStream discards undecoded audio, so this is only for a broken audio stream.
-  // A detection needs no reset: the native code does it.
+  // A new stream drops audio that is not decoded yet, so the pipeline replays the latest audio.
+  // A detection needs no restart: the native code does it.
+  async restartSpotter() {
+    check(await KWS.resetStream(), 'Keyword stream restart');
+  },
+  // Only for a broken audio stream.
   async reset() {
     check(await KWS.resetStream(), 'Keyword stream reset');
     check(await VAD.reset(), 'Voice activity reset');

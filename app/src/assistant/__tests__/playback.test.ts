@@ -73,6 +73,7 @@ jest.mock('../../listener/recognizer', () => ({
       return 'HEY_ROBOT';
     },
     isSpeech: async (samples: Float32Array) => samples[0] > 0.05,
+    restartSpotter: async () => {},
     reset: async () => {},
   },
 }));
