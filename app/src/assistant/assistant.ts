@@ -1,0 +1,90 @@
+import { fetch } from 'expo/fetch';
+import { useSyncExternalStore } from 'react';
+
+import { Brain, BrainConfig, createBrain } from '../brain';
+import { createAudioOut } from '../device/audioOut';
+import { createSimulatedBody } from '../device/body';
+import { camera } from '../device/camera';
+import { getApiKey } from '../settings/store';
+import { createStore } from '../ui/createStore';
+import { INITIAL_VIEW, reduce, ViewEvent } from './view';
+
+const ERROR_MS = 6000;
+
+const store = createStore(INITIAL_VIEW);
+export const useAssistantView = () => useSyncExternalStore(store.subscribe, store.get);
+
+let errorTimer: ReturnType<typeof setTimeout>;
+
+function dispatch(event: ViewEvent): void {
+  store.set(reduce(store.get(), event));
+  if (event.type === 'error' && event.message) {
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => dispatch({ type: 'error', message: null }), ERROR_MS);
+  }
+}
+
+export const appFetch = fetch as unknown as typeof globalThis.fetch;
+
+const body = createSimulatedBody((action) => dispatch({ type: 'action', action }));
+const audioOut = createAudioOut();
+
+let brain: Brain | null = null;
+let config: { brain: BrainConfig; wakePhrase: string } | null = null;
+
+function create(): Brain {
+  const created = createBrain({
+    fetch: appFetch,
+    getApiKey,
+    camera,
+    body,
+    audioOut,
+    events: {
+      onState: (state) => dispatch({ type: 'state', state }),
+      onExpression: (expression) => dispatch({ type: 'expression', expression }),
+      onTranscript: (text) => dispatch({ type: 'transcript', text }),
+      onReply: (text) => dispatch({ type: 'reply', text }),
+      onDiscard: () => dispatch({ type: 'error', message: 'Ignored: no wake phrase heard' }),
+      onError: (message) => dispatch({ type: 'error', message }),
+    },
+  });
+  if (config) created.configure(config.brain, config.wakePhrase);
+  return created;
+}
+
+function withBrain(call: (brain: Brain) => void): void {
+  try {
+    brain ??= create();
+    call(brain);
+  } catch (error) {
+    dispatch({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+export const assistant = {
+  configure(brainConfig: BrainConfig, wakePhrase: string): void {
+    config = { brain: brainConfig, wakePhrase };
+    if (brain) withBrain((b) => b.configure(brainConfig, wakePhrase));
+  },
+  wake(captureId: number): void {
+    dispatch({ type: 'wake' });
+    withBrain((b) => b.wake(captureId));
+  },
+  capture(captureId: number, wav: Uint8Array): void {
+    withBrain((b) => b.capture(captureId, wav));
+  },
+  sendText(text: string): void {
+    dispatch({ type: 'sent', text });
+    withBrain((b) => b.sendText(text));
+  },
+  /** Stops speech, movement and any request. */
+  cancel(): void {
+    void body.stop();
+    if (brain) withBrain((b) => b.cancel());
+    dispatch({ type: 'state', state: 'idle' });
+  },
+  forget(): void {
+    if (brain) withBrain((b) => b.forget());
+    dispatch({ type: 'forget' });
+  },
+};

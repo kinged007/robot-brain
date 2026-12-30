@@ -1,0 +1,121 @@
+import { useCallback, useState } from 'react';
+import { Text } from 'react-native';
+
+import type { HttpTool, Provider } from '../brain/types';
+import type { Settings } from '../defaults';
+import { BUILT_IN_TOOLS } from '../settings/model';
+import { updateBrain, updateDevice, useSettings } from '../settings/store';
+import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
+import { ModelChoices } from './ModelChoices';
+import { ProviderForm } from './ProviderForm';
+import { ToolForm } from './ToolForm';
+import { WakeSettings } from './WakeSettings';
+
+const BRIGHTNESS = [0.05, 0.2, 0.5, 1];
+
+type Editing = { kind: 'provider'; provider?: Provider } | { kind: 'tool'; tool?: HttpTool } | null;
+
+export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () => void }) {
+  const { brain, device, loaded } = useSettings();
+  const [editing, setEditing] = useState<Editing>(null);
+  const close = useCallback(() => setEditing(null), []);
+  useBack(editing ? close : onExit);
+
+  if (!loaded) return <Page title="Settings">{null}</Page>;
+
+  if (editing) {
+    return (
+      <Page key="edit" title={editing.kind === 'provider' ? 'Provider' : 'HTTP tool'}>
+        {editing.kind === 'provider' ? (
+          <ProviderForm provider={editing.provider} onDone={close} />
+        ) : (
+          <ToolForm tool={editing.tool} onDone={close} />
+        )}
+        <Button label="Cancel" onPress={close} />
+      </Page>
+    );
+  }
+
+  return (
+    <Page key="main" title="Settings">
+      <Button label="Back" onPress={onExit} />
+
+      <Text style={styles.heading}>Providers</Text>
+      <Row>
+        {brain.providers.map((provider) => (
+          <Button
+            key={provider.id}
+            label={provider.name}
+            onPress={() => setEditing({ kind: 'provider', provider })}
+          />
+        ))}
+        <Button label="Add provider" onPress={() => setEditing({ kind: 'provider' })} />
+      </Row>
+
+      <ModelChoices />
+
+      <Text style={styles.heading}>Personality</Text>
+      <Field
+        label="Instructions for the model"
+        value={brain.personality}
+        onChangeText={(personality) => updateBrain({ personality })}
+        autoCapitalize="sentences"
+        multiline
+      />
+      <Toggle
+        label="Ignore recordings without the wake phrase"
+        value={brain.discardWithoutPhrase}
+        onChange={(discardWithoutPhrase) => updateBrain({ discardWithoutPhrase })}
+      />
+
+      <Text style={styles.heading}>Built-in tools</Text>
+      {BUILT_IN_TOOLS.map((tool) => (
+        <Toggle
+          key={tool}
+          label={tool}
+          value={brain.enabledTools.includes(tool)}
+          onChange={(enabled) =>
+            updateBrain({
+              enabledTools: BUILT_IN_TOOLS.filter((other) =>
+                other === tool ? enabled : brain.enabledTools.includes(other),
+              ),
+            })
+          }
+        />
+      ))}
+
+      <Text style={styles.heading}>HTTP tools</Text>
+      <Row>
+        {brain.httpTools.map((tool) => (
+          <Button key={tool.id} label={tool.name} onPress={() => setEditing({ kind: 'tool', tool })} />
+        ))}
+        <Button label="Add tool" onPress={() => setEditing({ kind: 'tool' })} />
+      </Row>
+
+      <Text style={styles.heading}>Bot mode</Text>
+      <Text style={styles.detail}>Camera</Text>
+      <Chips
+        options={[
+          { value: 'front', label: 'Front' },
+          { value: 'back', label: 'Back' },
+        ]}
+        value={device.camera}
+        onSelect={(camera) => updateDevice({ camera })}
+      />
+      <Text style={styles.detail}>Screen brightness</Text>
+      <Chips
+        options={BRIGHTNESS.map((value) => ({ value: String(value), label: `${value * 100}%` }))}
+        value={String(device.brightness)}
+        onSelect={(value) => updateDevice({ brightness: Number(value) })}
+      />
+      <Toggle
+        label="Captions"
+        value={device.captions}
+        onChange={(captions) => updateDevice({ captions })}
+      />
+
+      <Text style={styles.heading}>Wake word</Text>
+      <WakeSettings settings={wake} />
+    </Page>
+  );
+}

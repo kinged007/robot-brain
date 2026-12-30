@@ -1,0 +1,91 @@
+import {
+  AppSettings,
+  DEFAULT_SETTINGS,
+  parseHeaders,
+  parseSettings,
+  providerUses,
+  removeProvider,
+  serializeSettings,
+} from '../model';
+
+const provider = { id: 'p1', name: 'Home', schema: 'openai', baseUrl: 'http://nas:11434/v1' } as const;
+const tool = {
+  id: 't1',
+  name: 'lights',
+  description: 'Switches the lights',
+  parameters: { type: 'object' },
+  method: 'POST' as const,
+  url: 'http://nas/lights',
+  headers: { Authorization: 'secret-token' },
+};
+
+const settings: AppSettings = {
+  brain: {
+    providers: [provider],
+    llm: { providerId: 'p1', model: 'llama', maxTokens: 512, effort: 'low' },
+    stt: { providerId: 'p1', model: 'whisper', language: 'en' },
+    tts: { kind: 'server', providerId: 'p1', model: 'tts', voice: 'alto' },
+    personality: 'Be brief.',
+    enabledTools: ['move', 'look'],
+    httpTools: [tool],
+    discardWithoutPhrase: false,
+  },
+  device: { camera: 'back', brightness: 0.5, captions: false, setupDone: true },
+};
+
+const stored = () => JSON.parse(serializeSettings(settings));
+
+test('saved settings are read back, without the tool headers', () => {
+  expect(serializeSettings(settings)).not.toContain('secret-token');
+  expect(parseSettings(stored())).toEqual({
+    ...settings,
+    brain: { ...settings.brain, httpTools: [{ ...tool, headers: {} }] },
+  });
+});
+
+test.each([undefined, null, 'text', 5, []])('%p gives the defaults', (value) => {
+  expect(parseSettings(value)).toEqual(DEFAULT_SETTINGS);
+});
+
+test('an invalid part does not discard the others', () => {
+  const value = stored();
+  value.brain.llm.model = '';
+  value.brain.providers.push({ id: 'p2', name: 'Bad', schema: 'openai', baseUrl: 'nas' });
+  value.brain.httpTools.push({ ...tool, id: 't2', name: 'has space' });
+  value.brain.enabledTools.push('fly');
+  value.device.brightness = 7;
+  const parsed = parseSettings(value);
+  expect(parsed.brain.llm).toBeNull();
+  expect(parsed.brain.providers).toEqual([provider]);
+  expect(parsed.brain.httpTools.map((t) => t.id)).toEqual(['t1']);
+  expect(parsed.brain.enabledTools).toEqual(['move', 'look']);
+  expect(parsed.brain.stt).toEqual(settings.brain.stt);
+  expect(parsed.device).toEqual({ ...settings.device, brightness: DEFAULT_SETTINGS.device.brightness });
+});
+
+test('a choice whose provider is missing is cleared', () => {
+  const value = stored();
+  value.brain.providers = [];
+  const { brain } = parseSettings(value);
+  expect([brain.llm, brain.stt, brain.tts]).toEqual([null, null, { kind: 'device' }]);
+  expect(brain.personality).toBe('Be brief.');
+});
+
+test('deleting a provider reports and clears its uses', () => {
+  expect(providerUses(settings.brain, 'p1')).toEqual([
+    'the language model',
+    'speech to text',
+    'text to speech',
+  ]);
+  const brain = removeProvider(settings.brain, 'p1');
+  expect(providerUses(brain, 'p1')).toEqual([]);
+  expect(brain).toMatchObject({ providers: [], llm: null, stt: null, tts: { kind: 'device' } });
+});
+
+test('reads header lines', () => {
+  expect(parseHeaders('Authorization: Bearer a:b\n\n X-Id:1 ')).toEqual({
+    Authorization: 'Bearer a:b',
+    'X-Id': '1',
+  });
+  expect(parseHeaders('no colon')).toBeNull();
+});

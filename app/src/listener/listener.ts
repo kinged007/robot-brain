@@ -10,9 +10,9 @@ import { File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 
 import RecordingFeedback from '../../modules/recording-feedback';
-import { encodeWav } from '../core/audio';
 import { Capture, CaptureMachine } from '../core/captureMachine';
 import { Pipeline } from '../core/pipeline';
+import { WakeEvents, WakeListener } from '../core/wakeEvents';
 import { audioMissing, CHECK_MS } from '../core/watchdog';
 import { CAPTURE_CONFIG, DEFAULT_SETTINGS, Settings } from '../defaults';
 import { prepareChime, wakeFeedback } from './feedback';
@@ -71,6 +71,7 @@ class Listener {
   private saves = Promise.resolve();
   private captureCount = 0;
   private queue = Promise.resolve();
+  private wakeEvents = new WakeEvents((error) => this.fail(error));
 
   private machine = new CaptureMachine(CAPTURE_CONFIG, {
     onWake: (keyword) => {
@@ -81,10 +82,12 @@ class Listener {
         counts: { ...this.snapshot.counts, wakes: this.snapshot.counts.wakes + 1 },
       });
       this.persist();
+      this.wakeEvents.wake();
     },
     // In order, so that a `pause` capture cannot replace the longer one that follows it.
     onCapture: (capture) => {
-      this.saves = this.saves.then(() => this.saveCapture(capture));
+      const wav = this.wakeEvents.capture(capture.samples, capture.sampleRate);
+      this.saves = this.saves.then(() => this.saveCapture(capture, wav));
     },
     onEnd: () => this.update({ capturing: false }),
   });
@@ -107,6 +110,11 @@ class Listener {
   };
 
   getSnapshot = () => this.snapshot;
+
+  /** Wake and capture events. Returns the function that unsubscribes. */
+  listen(subscriber: WakeListener): () => void {
+    return this.wakeEvents.subscribe(subscriber);
+  }
 
   /** Returns the cleanup function. */
   attach(stream: AudioStream): () => void {
@@ -284,11 +292,11 @@ class Listener {
     this.reconcile();
   }
 
-  private async saveCapture(capture: Capture): Promise<void> {
+  private async saveCapture(capture: Capture, wav: Uint8Array): Promise<void> {
     try {
       // A new name for each capture, so the player never reads an older file.
       const file = new File(Paths.cache, `capture-${Date.now()}-${this.captureCount++}.wav`);
-      await file.write(encodeWav(capture.samples, capture.sampleRate));
+      await file.write(wav);
       const previous = this.snapshot.lastCapture;
       this.update({
         lastCapture: {

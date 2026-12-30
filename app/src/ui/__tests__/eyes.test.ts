@@ -1,0 +1,39 @@
+import type { BrainState } from '../../brain/types';
+import { face, FaceInput } from '../eyes';
+
+const input: FaceInput = {
+  healthy: true,
+  capturing: false,
+  takingPhoto: false,
+  state: 'idle',
+  expression: 'neutral',
+};
+
+test('listening, thinking, speaking and idle all differ', () => {
+  const faces = [
+    face(input),
+    face({ ...input, capturing: true }),
+    face({ ...input, state: 'thinking' }),
+    face({ ...input, state: 'speaking' }),
+  ].map((f) => JSON.stringify(f.eyes));
+  expect(new Set(faces).size).toBe(faces.length);
+});
+
+test.each<BrainState>(['idle', 'transcribing', 'thinking'])(
+  'an open capture shows listening while %s',
+  (state) => {
+    expect(face({ ...input, state, capturing: true })).toEqual(face({ ...input, capturing: true }));
+  },
+);
+
+test('a photo is always shown', () => {
+  const looking = face({ ...input, state: 'looking' });
+  expect(face({ ...input, state: 'speaking', takingPhoto: true })).toEqual(looking);
+  expect(looking.eyes[0].ring).toBeGreaterThan(0);
+});
+
+test('each expression has its own idle eyes', () => {
+  const expressions = ['neutral', 'happy', 'sad', 'surprised', 'curious'] as const;
+  const faces = expressions.map((expression) => JSON.stringify(face({ ...input, expression })));
+  expect(new Set(faces).size).toBe(expressions.length);
+});

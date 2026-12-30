@@ -51,6 +51,21 @@ computer, add `--variant release` (Android) or `--configuration Release` (iOS). 
 9. Start a phone call and hang up, and send the app to the background and back. The status must not
    show `listening` without audio, and must return to it afterwards.
 
+## Brain and settings
+
+The first start opens a setup: pick a provider preset, enter a key, test it and choose the models.
+The wake word and Lab work without it. Providers, models, personality, tools, camera, brightness and
+wake settings are changed under **Settings**. **Chat** sends typed text to the brain.
+
+The settings are stored in `config.json` in the app's document folder. API keys and HTTP tool headers
+are stored only in secure storage.
+
+Plain http is allowed for servers on the home network. The settings screens warn when a base URL uses
+plain http to another address.
+
+In Bot mode, tap to stop the current action and hold to leave. Movement is simulated, because there
+is no robot body yet. Lab does not send anything to the brain.
+
 ## Development
 
 ```bash
@@ -59,9 +74,14 @@ npm run lint
 npm test
 ```
 
-- `src/core`: rolling buffer, capture state machine and audio pipeline, without React Native imports.
+- `src/core`: rolling buffer, capture state machine, audio pipeline and wake events, without React
+  Native imports.
 - `src/listener`: microphone, sherpa-onnx, persistence and feedback.
-- `src/screens`: Bot mode and Lab.
+- `src/brain`: language model, speech and tool handling.
+- `src/device`: camera, speech output and the simulated body.
+- `src/settings`: settings validation and storage.
+- `src/assistant`: connects the listener and the device layer to the brain.
+- `src/screens` and `src/ui`: screens and shared components.
 - `src/defaults.ts`: detection defaults and encoded keyword lines. Saved settings on a phone
   override the defaults. New model file names also go into `scripts/fetch-models.mjs` and
   `src/listener/recognizer.ts`.

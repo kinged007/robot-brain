@@ -1,0 +1,223 @@
+import * as Speech from 'expo-speech';
+import { useState } from 'react';
+import { Text } from 'react-native';
+
+import { fetchModels } from '../assistant/listModels';
+import type { LlmConfig, Provider } from '../brain/types';
+import { DEFAULT_MAX_TOKENS, EFFORTS } from '../settings/model';
+import { ANTHROPIC_HINT, ANTHROPIC_MODEL } from '../settings/presets';
+import { getSettings, updateBrain, useSettings } from '../settings/store';
+import { Chips, Field, styles } from '../ui/components';
+import { Picker } from '../ui/Picker';
+
+const NONE = '';
+
+function ProviderChips({
+  providers,
+  value,
+  onSelect,
+  none = 'None',
+}: {
+  providers: Provider[];
+  value: string;
+  onSelect: (id: string) => void;
+  none?: string;
+}) {
+  return (
+    <Chips
+      options={[
+        { value: NONE, label: none },
+        ...providers.map((p) => ({ value: p.id, label: p.name })),
+      ]}
+      value={value}
+      onSelect={onSelect}
+    />
+  );
+}
+
+// Each section keeps a draft, because the settings only hold complete choices.
+
+function LlmSection({ providers }: { providers: Provider[] }) {
+  const [draft, setDraft] = useState(
+    () => getSettings().brain.llm ?? { providerId: NONE, model: '', maxTokens: DEFAULT_MAX_TOKENS },
+  );
+  const [maxTokens, setMaxTokens] = useState(String(draft.maxTokens));
+  const provider = providers.find((p) => p.id === draft.providerId);
+
+  const change = (changes: Partial<LlmConfig>) => {
+    const next = { ...draft, ...changes };
+    setDraft(next);
+    const model = next.model.trim();
+    updateBrain({ llm: next.providerId && model ? { ...next, model } : null });
+  };
+
+  const select = (providerId: string) => {
+    if (providerId === draft.providerId) return;
+    const anthropic = providers.find((p) => p.id === providerId)?.schema === 'anthropic';
+    change({
+      providerId,
+      model: anthropic ? ANTHROPIC_MODEL : '',
+      effort: anthropic ? 'low' : undefined,
+    });
+  };
+
+  return (
+    <>
+      <Text style={styles.heading}>Language model</Text>
+      <ProviderChips providers={providers} value={draft.providerId} onSelect={select} />
+      {provider && (
+        <>
+          {provider.schema === 'anthropic' && <Text style={styles.detail}>{ANTHROPIC_HINT}</Text>}
+          <Picker
+            key={provider.id}
+            label="Model"
+            value={draft.model}
+            onChange={(model) => change({ model })}
+            load={() => fetchModels(provider)}
+          />
+          <Text style={styles.detail}>Effort (many servers reject it)</Text>
+          <Chips
+            options={[
+              { value: NONE, label: 'Not sent' },
+              ...EFFORTS.map((effort) => ({ value: effort, label: effort })),
+            ]}
+            value={draft.effort ?? NONE}
+            onSelect={(effort) => change({ effort: effort || undefined })}
+          />
+          <Field
+            label="Maximum reply tokens"
+            value={maxTokens}
+            keyboardType="number-pad"
+            onChangeText={(input) => {
+              setMaxTokens(input);
+              const tokens = Number(input);
+              if (Number.isInteger(tokens) && tokens > 0) change({ maxTokens: tokens });
+            }}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function SttSection({ providers }: { providers: Provider[] }) {
+  const [draft, setDraft] = useState(() => {
+    const stt = getSettings().brain.stt;
+    return { providerId: stt?.providerId ?? NONE, model: stt?.model ?? '', language: stt?.language ?? '' };
+  });
+  const provider = providers.find((p) => p.id === draft.providerId);
+
+  const change = (changes: Partial<typeof draft>) => {
+    const next = { ...draft, ...changes };
+    setDraft(next);
+    const model = next.model.trim();
+    const language = next.language.trim();
+    updateBrain({
+      stt:
+        next.providerId && model
+          ? { providerId: next.providerId, model, ...(language && { language }) }
+          : null,
+    });
+  };
+
+  return (
+    <>
+      <Text style={styles.heading}>Speech to text</Text>
+      <ProviderChips
+        providers={providers}
+        value={draft.providerId}
+        onSelect={(providerId) => providerId !== draft.providerId && change({ providerId, model: '' })}
+      />
+      {provider && (
+        <>
+          <Picker
+            key={provider.id}
+            label="Model"
+            value={draft.model}
+            onChange={(model) => change({ model })}
+            load={() => fetchModels(provider)}
+          />
+          <Field
+            label="Language (optional, such as en)"
+            value={draft.language}
+            onChangeText={(language) => change({ language })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+const deviceVoices = async () =>
+  (await Speech.getAvailableVoicesAsync()).map((voice) => voice.identifier).sort();
+
+function TtsSection({ providers }: { providers: Provider[] }) {
+  const [draft, setDraft] = useState(() => {
+    const tts = getSettings().brain.tts;
+    return tts.kind === 'server'
+      ? { providerId: tts.providerId, model: tts.model, voice: tts.voice, deviceVoice: '' }
+      : { providerId: NONE, model: '', voice: '', deviceVoice: tts.voice ?? '' };
+  });
+  const provider = providers.find((p) => p.id === draft.providerId);
+
+  const change = (changes: Partial<typeof draft>) => {
+    const next = { ...draft, ...changes };
+    setDraft(next);
+    const model = next.model.trim();
+    const voice = next.voice.trim();
+    const deviceVoice = next.deviceVoice.trim();
+    updateBrain({
+      tts:
+        next.providerId && model && voice
+          ? { kind: 'server', providerId: next.providerId, model, voice }
+          : { kind: 'device', ...(deviceVoice && { voice: deviceVoice }) },
+    });
+  };
+
+  return (
+    <>
+      <Text style={styles.heading}>Text to speech</Text>
+      <ProviderChips
+        providers={providers}
+        value={draft.providerId}
+        none="Device voice"
+        onSelect={(providerId) => providerId !== draft.providerId && change({ providerId, model: '' })}
+      />
+      {provider ? (
+        <>
+          <Picker
+            key={provider.id}
+            label="Model"
+            value={draft.model}
+            onChange={(model) => change({ model })}
+            load={() => fetchModels(provider)}
+          />
+          <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
+          {!(draft.model.trim() && draft.voice.trim()) && (
+            <Text style={styles.detail}>The device voice is used until model and voice are set.</Text>
+          )}
+        </>
+      ) : (
+        <Picker
+          label="Device voice (empty for the default)"
+          value={draft.deviceVoice}
+          onChange={(deviceVoice) => change({ deviceVoice })}
+          load={deviceVoices}
+        />
+      )}
+    </>
+  );
+}
+
+export function ModelChoices() {
+  const { providers } = useSettings().brain;
+  // The Anthropic API has no speech endpoints.
+  const speech = providers.filter((p) => p.schema === 'openai');
+  return (
+    <>
+      <LlmSection providers={providers} />
+      <SttSection providers={speech} />
+      <TtsSection providers={speech} />
+    </>
+  );
+}

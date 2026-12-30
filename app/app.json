@@ -7,7 +7,14 @@
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.example.robotbrain",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "$(PRODUCT_NAME) connects to the servers on your network that you set up.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true
+        }
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -30,7 +37,29 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "@siteed/sherpa-onnx.rn"
+      "@siteed/sherpa-onnx.rn",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "$(PRODUCT_NAME) takes a photo when the robot needs to look.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ]
   }
 }
