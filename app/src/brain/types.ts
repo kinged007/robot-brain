@@ -1,0 +1,76 @@
+/** Contract between the brain (plain TypeScript), the device layer and the settings screens. */
+
+export type Schema = 'openai' | 'anthropic';
+
+/** A server the app talks to. Its API key is stored in the device's secure storage under `id`. */
+export type Provider = {
+  id: string;
+  name: string;
+  schema: Schema;
+  /** `openai`: includes the version path (https://api.groq.com/openai/v1). `anthropic`: the host root. */
+  baseUrl: string;
+};
+
+export type LlmConfig = {
+  providerId: string;
+  model: string;
+  maxTokens: number;
+  /** Sent only when set, because many servers reject it. */
+  effort?: 'low' | 'medium' | 'high';
+};
+
+export type SttConfig = { providerId: string; model: string; language?: string };
+
+export type TtsConfig =
+  | { kind: 'device'; voice?: string }
+  | { kind: 'server'; providerId: string; model: string; voice: string };
+
+export type JsonSchema = Record<string, unknown>;
+
+/** A tool added by the user. The arguments are sent as JSON, or as query parameters for GET. */
+export type HttpTool = {
+  id: string;
+  name: string;
+  description: string;
+  parameters: JsonSchema;
+  method: 'GET' | 'POST';
+  url: string;
+  /** Stored in secure storage, because headers can hold credentials. */
+  headers: Record<string, string>;
+};
+
+export type BuiltInTool = 'move' | 'turn' | 'stop' | 'look' | 'set_expression';
+
+export type BrainConfig = {
+  providers: Provider[];
+  llm: LlmConfig | null;
+  stt: SttConfig | null;
+  tts: TtsConfig;
+  personality: string;
+  enabledTools: BuiltInTool[];
+  httpTools: HttpTool[];
+  /** Drop a capture whose transcript does not contain the wake phrase. */
+  discardWithoutPhrase: boolean;
+};
+
+export type Expression = 'neutral' | 'happy' | 'sad' | 'surprised' | 'curious';
+
+export type Photo = { base64: string; mediaType: 'image/jpeg' };
+
+export interface Camera {
+  takePhoto(signal: AbortSignal): Promise<Photo>;
+}
+
+/** Results are short sentences for the model, such as "Moved 30 cm" or "Stopped: obstacle ahead". */
+export interface Body {
+  move(centimeters: number, signal: AbortSignal): Promise<string>;
+  /** Positive is clockwise, seen from above. */
+  turn(degrees: number, signal: AbortSignal): Promise<string>;
+  stop(): Promise<void>;
+}
+
+/** Both calls resolve when playback has finished and stop at once when `signal` aborts. */
+export interface AudioOut {
+  play(audio: Uint8Array, mediaType: string, signal: AbortSignal): Promise<void>;
+  speak(text: string, voice: string | undefined, signal: AbortSignal): Promise<void>;
+}
