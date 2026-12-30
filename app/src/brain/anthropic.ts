@@ -1,5 +1,5 @@
 import { ChatRequest, ChatSchema, LLM_TIMEOUT_MS, Message, parseArguments, Reply, ToolCall } from './chat';
-import { abortable, authHeaders, BrainError, endpoint, exchange, serverDetail } from './http';
+import { authHeaders, BrainError, endpoint, exchange, pause, serverDetail } from './http';
 import { readEvents } from './sse';
 
 type Block = Record<string, any>;
@@ -34,7 +34,7 @@ export const anthropic: ChatSchema = {
     } catch (error) {
       // Overload is rejected before any output, so the request can be repeated.
       if (!(error instanceof BrainError && error.status === 529)) throw error;
-      await abortable(new Promise((done) => setTimeout(done, RETRY_DELAY_MS)), request.signal);
+      await pause(RETRY_DELAY_MS, request.signal);
       return send(request);
     }
   },

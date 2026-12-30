@@ -7,6 +7,8 @@ export class BrainError extends Error {
     readonly status?: number,
     /** What the server said. */
     readonly detail = '',
+    /** When the server says the request can be repeated. */
+    readonly retryMs?: number,
   ) {
     super(message);
   }
@@ -26,6 +28,55 @@ export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> 
     else signal.addEventListener('abort', onAbort);
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
+}
+
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  let timer: ReturnType<typeof setTimeout>;
+  const wait = new Promise<void>((done) => (timer = setTimeout(done, ms)));
+  return abortable(wait, signal).finally(() => clearTimeout(timer));
+}
+
+const MAX_WAIT_MS = 20_000;
+/** A header of 0 must not use up no time, or the request would be repeated without end. */
+const MIN_WAIT_MS = 500;
+
+/** The time a turn may still spend waiting for rate limits. */
+export type WaitBudget = { left: number };
+
+export const waitBudget = (): WaitBudget => ({ left: 30_000 });
+
+/** Whether this one request is above the limit, so that waiting cannot help. */
+export function overLimit(detail: string): boolean {
+  const amount = (label: string) => Number(detail.match(new RegExp(`\\b${label}:? (\\d+)`, 'i'))?.[1]);
+  return /too large/i.test(detail) || amount('Requested') > amount('Limit');
+}
+
+/** Repeats a request that was rejected by a short rate limit. */
+export async function waitingForLimit<T>(send: () => Promise<T>, budget: WaitBudget, signal: AbortSignal): Promise<T> {
+  for (;;) {
+    try {
+      return await send();
+    } catch (error) {
+      if (!(error instanceof BrainError && error.status === 429 && error.retryMs !== undefined)) throw error;
+      const ms = Math.max(error.retryMs, MIN_WAIT_MS);
+      if (ms > MAX_WAIT_MS || ms > budget.left || overLimit(error.detail)) throw error;
+      budget.left -= ms;
+      await pause(ms, signal);
+    }
+  }
+}
+
+/** From the header, or from a message such as "Please try again in 1m2.5s". */
+function retryAfterMs(header: string | null, detail: string): number | undefined {
+  const seconds = header?.trim() ? Number(header) : NaN;
+  if (seconds >= 0) return seconds * 1000;
+  const text = detail.match(/try again in ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)/i)?.[1];
+  if (!text) return undefined;
+  const unit: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
+  return Array.from(text.matchAll(/([\d.]+)(ms|h|m|s)/gi)).reduce(
+    (total, [, value, u]) => total + Number(value) * unit[u.toLowerCase()],
+    0,
+  );
 }
 
 /** A signal that also aborts after `ms` without a call to `touch`. */
@@ -92,6 +143,7 @@ export function serverDetail(body: string, server: Server): string {
 export function statusError(server: Server, status: number, body: string, retryAfter: string | null): BrainError {
   const { name } = server.provider;
   const detail = serverMessage(body, server);
+  const retryMs = status === 429 ? retryAfterMs(retryAfter, detail) : undefined;
   let message: string;
   if (status === 401 || status === 403) message = `${name} refused the API key. Check the key in settings.`;
   else if (status === 404) {
@@ -99,12 +151,12 @@ export function statusError(server: Server, status: number, body: string, retryA
       ? `${name} does not have the model "${server.model}", or its address is wrong. Check both in settings.`
       : `${name} was not found at this address. Check the address in settings.`;
   } else if (status === 429) {
-    const seconds = Math.ceil(Number(retryAfter));
+    const seconds = Math.ceil((retryMs ?? 0) / 1000);
     message = `${name} rate limit reached. Try again ${seconds > 0 ? `in ${seconds} s` : 'shortly'}.`;
   } else if (status === 529 || status === 503) message = `${name} is overloaded. Try again shortly.`;
   else if (status >= 500) message = `${name} had a server error (${status}). Try again.`;
   else message = `${name} rejected the request (${status}): ${detail.slice(0, 160)}`;
-  return new BrainError(message, status, detail);
+  return new BrainError(message, status, detail, retryMs);
 }
 
 export type Exchange = {

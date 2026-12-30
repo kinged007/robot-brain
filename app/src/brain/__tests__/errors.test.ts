@@ -4,13 +4,13 @@ import { ANTHROPIC, json, OPENAI, openaiReply, setup, stream } from '../testFake
 test.each([
   [401, 'Groq refused the API key. Check the key in settings.'],
   [404, 'Groq does not have the model "llm", or its address is wrong. Check both in settings.'],
-  [429, 'Groq rate limit reached. Try again in 12 s.'],
+  [429, 'Groq rate limit reached. Try again in 25 s.'],
   [503, 'Groq is overloaded. Try again shortly.'],
   [502, 'Groq had a server error (502). Try again.'],
   [400, 'Groq rejected the request (400): bad key ***'],
 ])('explains status %i', async (status, message) => {
   const s = setup();
-  s.replies.push(() => json({ error: { message: 'bad key secret-key-o' } }, status, { 'retry-after': '11.5' }));
+  s.replies.push(() => json({ error: { message: 'bad key secret-key-o' } }, status, { 'retry-after': '24.5' }));
   await s.say('hi');
   expect(s.errors).toEqual([message]);
   expect(s.states.at(-1)).toBe('idle');

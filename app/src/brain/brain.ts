@@ -1,7 +1,16 @@
 import { anthropic } from './anthropic';
 import { synthesize, transcribe } from './audioApi';
 import type { ChatSchema, Message, Reply, ToolResult } from './chat';
-import { abortable, abortError, BrainError, Server } from './http';
+import {
+  abortable,
+  abortError,
+  BrainError,
+  overLimit,
+  Server,
+  waitBudget,
+  WaitBudget,
+  waitingForLimit,
+} from './http';
 import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { sentenceSplitter, speaker, Voice } from './speech';
@@ -26,12 +35,29 @@ const NO_VISION =
 /** A rejection for the number or size of photos, from a model that can see them. */
 const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
 
-/** Whether a shorter conversation could be accepted. A limit on the number of requests does not depend on it. */
+const MIN_RETRY_TOKENS = 512;
+
+/** Whether a shorter conversation could be accepted. */
 function tooMuch({ status, detail }: BrainError): boolean {
-  if (status === 429) {
-    return !/requests per|\bRP[MD]\b/i.test(detail) && /token|\bTP[MD]\b|too large|request size|context/i.test(detail);
-  }
+  if (status === 429) return overLimit(detail);
   return status === 400 || status === 413 || status === 422;
+}
+
+/** A rate limit that a smaller request can fit under. Waiting for it has already been tried. */
+function overTokensPerMinute({ status, detail }: BrainError): boolean {
+  return status === 429 && /\bTPM\b|tokens per minute/i.test(detail);
+}
+
+/** Whether the request was rejected for its size. */
+function tooLarge(error: BrainError): boolean {
+  if (error.status === 413 || error.status === 429) return tooMuch(error);
+  return tooMuch(error) && /too large|too long|context|reduce|max(imum)?.{0,20}tokens/i.test(error.detail);
+}
+
+function cannotSee(turn: Turn, { status, detail }: BrainError): boolean {
+  return (
+    turn.sentPhoto && [400, 413, 415, 422, 500].includes(status!) && NO_VISION.test(detail) && !PHOTO_LIMIT.test(detail)
+  );
 }
 
 type Turn = {
@@ -46,6 +72,7 @@ type Turn = {
   notes: string[];
   actions: string[];
   sentPhoto: boolean;
+  wait: WaitBudget;
 };
 
 export function historySize(history: Message[]): number {
@@ -109,7 +136,7 @@ export class RobotBrain implements Brain {
     if (!command) return;
     this.listening?.abort();
     this.deps.events.onTranscript(command);
-    this.start(command, null);
+    this.start(command, null, waitBudget());
   }
 
   capture(captureId: number, wav: Uint8Array): void {
@@ -160,7 +187,8 @@ export class RobotBrain implements Brain {
     const earlier = this.turn?.captureId === captureId ? this.turn : null;
     if (!this.turn?.running) this.setState('transcribing');
     const server = await abortable(this.server(config.providers, config.stt.providerId, config.stt.model), signal);
-    const transcript = await this.transcribe(server, config.stt, wav, signal);
+    const wait = waitBudget();
+    const transcript = await this.transcribe(server, config.stt, wav, wait, signal);
     if (signal.aborted) return;
 
     const matched = afterWakePhrase(transcript, this.wakePhrase);
@@ -181,12 +209,19 @@ export class RobotBrain implements Brain {
       if (earlier.history) this.notes = [...earlier.notes, ...earlier.actions];
     }
     this.deps.events.onTranscript(command);
-    this.start(command, captureId);
+    this.start(command, captureId, wait);
   }
 
   /** The wake phrase is sent as the prompt, so that the model knows how to spell it. */
-  private async transcribe(server: Server, stt: SttConfig, wav: Uint8Array, signal: AbortSignal): Promise<string> {
-    const send = (prompt?: string) => transcribe(this.deps.fetch, server, stt, wav, signal, prompt);
+  private async transcribe(
+    server: Server,
+    stt: SttConfig,
+    wav: Uint8Array,
+    wait: WaitBudget,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const send = (prompt?: string) =>
+      waitingForLimit(() => transcribe(this.deps.fetch, server, stt, wav, signal, prompt), wait, signal);
     const key = JSON.stringify([server.provider.id, server.provider.baseUrl]);
     if (this.noPrompt.has(key)) return send();
     try {
@@ -199,7 +234,7 @@ export class RobotBrain implements Brain {
     }
   }
 
-  private start(command: string, captureId: number | null): void {
+  private start(command: string, captureId: number | null, wait: WaitBudget): void {
     const previous = this.turn;
     if (previous?.running) {
       previous.abort.abort();
@@ -216,6 +251,7 @@ export class RobotBrain implements Brain {
       notes: [],
       actions: [],
       sentPhoto: false,
+      wait,
     };
     this.turn = turn;
     // The previous turn finishes writing to the history before this one reads it.
@@ -255,7 +291,7 @@ export class RobotBrain implements Brain {
     turn.notes = this.notes;
     this.notes = [];
 
-    for (let retried = false; ; retried = true) {
+    for (;;) {
       const history = this.history;
       turn.history = history;
       turn.start = history.length;
@@ -277,11 +313,11 @@ export class RobotBrain implements Brain {
         history.length = turn.start;
         this.notes = [...turn.notes, ...turn.actions];
         if (!(error instanceof BrainError && error.status)) throw error;
-        if (turn.sentPhoto && [400, 413, 415, 422, 500].includes(error.status) && NO_VISION.test(error.detail) && !PHOTO_LIMIT.test(error.detail)) {
+        if (cannotSee(turn, error)) {
           throw new BrainError(`The model "${llm.model}" cannot look at pictures. Choose a vision model in settings.`);
         }
-        if (retried || !turn.start || !tooMuch(error)) throw error;
-        // The server cannot take this much, so the command is repeated in a new conversation.
+        if (!turn.start || !tooMuch(error)) throw error;
+        // Thinking blocks belong to their conversation, so the whole command is repeated in a new one.
         this.history = [];
         this.notes = [];
         this.setState('thinking');
@@ -313,6 +349,28 @@ export class RobotBrain implements Brain {
         events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
       },
     );
+    let smaller = false;
+    const request = async (): Promise<Reply> => {
+      for (;;) {
+        try {
+          const send = () =>
+            chat.send({ fetch: this.deps.fetch, server, llm, system, tools: tools.specs, history, signal, onText });
+          return await waitingForLimit(send, turn.wait, signal);
+        } catch (error) {
+          if (!(error instanceof BrainError && error.status) || cannotSee(turn, error)) throw error;
+          if (turn.start && server.provider.schema === 'openai' && (tooMuch(error) || overTokensPerMinute(error))) {
+            // The messages of this turn stay, so what was already done is not done again.
+            history.splice(0, turn.start);
+            turn.start = 0;
+            continue;
+          }
+          const maxTokens = Math.max(MIN_RETRY_TOKENS, Math.floor(llm.maxTokens / 2));
+          if (turn.start || smaller || maxTokens >= llm.maxTokens || !tooLarge(error)) throw error;
+          smaller = true;
+          llm = { ...llm, maxTokens };
+        }
+      }
+    };
     let reply = '';
     const splitter = sentenceSplitter(speech.add);
     const onText = (delta: string) => {
@@ -329,16 +387,7 @@ export class RobotBrain implements Brain {
     try {
       for (let round = 0; ; round++) {
         if (reply) reply += ' ';
-        const answer: Reply = await chat.send({
-          fetch: this.deps.fetch,
-          server,
-          llm,
-          system,
-          tools: tools.specs,
-          history,
-          signal,
-          onText,
-        });
+        const answer = await request();
         splitter.flush();
         if (signal.aborted) throw abortError();
 
