@@ -302,6 +302,7 @@ def stage_tune(data):
     start = dict(score=3.0, threshold=0.05, blanks=1, paths=4)
     add([(dict(start, model=m, gate=g), p) for g in (True, False) for m in ("giga-fp32", "zhen-c16-fp32")
          for p in PHRASES])
+    add([(dict(start, model="zhen-c8-fp32", gate=True), p) for p in PHRASES])
     add([(dict(best(p), score=s, threshold=t), p) for s, t in ((2.0, 0.1), (5.0, 0.05)) for p in PHRASES])
     add([(dict(best(p), **change), p) for change in (dict(blanks=0), dict(blanks=2), dict(paths=8)) for p in PHRASES])
 
