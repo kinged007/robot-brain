@@ -74,3 +74,39 @@ export interface AudioOut {
   play(audio: Uint8Array, mediaType: string, signal: AbortSignal): Promise<void>;
   speak(text: string, voice: string | undefined, signal: AbortSignal): Promise<void>;
 }
+
+export type BrainState = 'idle' | 'transcribing' | 'thinking' | 'looking' | 'moving' | 'speaking';
+
+export type BrainEvents = {
+  onState(state: BrainState): void;
+  onExpression(expression: Expression): void;
+  onTranscript(text: string): void;
+  /** The reply so far. */
+  onReply(text: string): void;
+  /** The transcript did not contain the wake phrase, so the capture was dropped. */
+  onDiscard(transcript: string): void;
+  onError(message: string): void;
+};
+
+export type BrainDeps = {
+  /** Must support streaming response bodies. */
+  fetch: typeof fetch;
+  getApiKey(providerId: string): Promise<string | null>;
+  camera: Camera;
+  body: Body;
+  audioOut: AudioOut;
+  events: BrainEvents;
+};
+
+export interface Brain {
+  configure(config: BrainConfig, wakePhrase: string): void;
+  /** Stops speech and movement at once. `captureId` is new for each wake. */
+  wake(captureId: number): void;
+  /** A later capture with the same id starts with the same audio and replaces the earlier one. */
+  capture(captureId: number, wav: Uint8Array): void;
+  sendText(text: string): void;
+  /** Stops speech, movement and any request. */
+  cancel(): void;
+  /** Clears the conversation. */
+  forget(): void;
+}

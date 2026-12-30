@@ -47,6 +47,7 @@ export class CaptureMachine {
   // Counted while idle too: a command can be over before a late detection.
   private silence = 0;
   private active: Active | null = null;
+  private waiting = new Set<() => void>();
 
   constructor(
     private config: CaptureConfig,
@@ -87,6 +88,11 @@ export class CaptureMachine {
   }
 
   voice(speech: boolean): void {
+    this.advance(speech);
+    this.release();
+  }
+
+  private advance(speech: boolean): void {
     this.silence = speech ? 0 : this.silence + this.lastChunkLength;
     const active = this.active;
     if (!active) return;
@@ -114,6 +120,42 @@ export class CaptureMachine {
     this.finish('interrupted');
     this.ring = null;
     this.silence = 0;
+    this.release();
+  }
+
+  /** Closes the capture without handing it over. */
+  discard(): void {
+    if (this.active) this.close();
+    this.release();
+  }
+
+  /**
+   * Calls `ready` once, when a sound can be played without being recorded into a capture: at once
+   * without a capture, or as soon as the capture holds nothing that was not handed over, which closes
+   * it. While the user speaks, that is when the capture ends. Returns the function that cancels.
+   */
+  whenQuiet(ready: () => void): () => void {
+    this.waiting.add(ready);
+    this.release();
+    return () => {
+      this.waiting.delete(ready);
+    };
+  }
+
+  private release(): void {
+    if (!this.waiting.size) return;
+    if (this.active) {
+      if (!this.active.handedOver || this.active.heardCommand) return;
+      this.close();
+    }
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    waiting.forEach((ready) => ready());
+  }
+
+  private close(): void {
+    this.active = null;
+    this.events.onEnd();
   }
 
   private finish(reason: EndReason): void {

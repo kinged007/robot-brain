@@ -6,13 +6,14 @@ import {
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
 } from 'expo-audio';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 
 import RecordingFeedback from '../../modules/recording-feedback';
-import { encodeWav } from '../core/audio';
 import { Capture, CaptureMachine } from '../core/captureMachine';
 import { Pipeline } from '../core/pipeline';
+import { isRecording } from '../core/recordings';
+import { WakeEvents, WakeListener } from '../core/wakeEvents';
 import { audioMissing, CHECK_MS } from '../core/watchdog';
 import { CAPTURE_CONFIG, DEFAULT_SETTINGS, Settings } from '../defaults';
 import { prepareChime, wakeFeedback } from './feedback';
@@ -71,6 +72,7 @@ class Listener {
   private saves = Promise.resolve();
   private captureCount = 0;
   private queue = Promise.resolve();
+  private wakeEvents = new WakeEvents((error) => this.fail(error));
 
   private machine = new CaptureMachine(CAPTURE_CONFIG, {
     onWake: (keyword) => {
@@ -81,10 +83,12 @@ class Listener {
         counts: { ...this.snapshot.counts, wakes: this.snapshot.counts.wakes + 1 },
       });
       this.persist();
+      this.wakeEvents.wake();
     },
     // In order, so that a `pause` capture cannot replace the longer one that follows it.
     onCapture: (capture) => {
-      this.saves = this.saves.then(() => this.saveCapture(capture));
+      const wav = this.wakeEvents.capture(capture.samples, capture.sampleRate);
+      this.saves = this.saves.then(() => this.saveCapture(capture, wav));
     },
     onEnd: () => this.update({ capturing: false }),
   });
@@ -108,6 +112,11 @@ class Listener {
 
   getSnapshot = () => this.snapshot;
 
+  /** Wake and capture events. Returns the function that unsubscribes. */
+  listen(subscriber: WakeListener): () => void {
+    return this.wakeEvents.subscribe(subscriber);
+  }
+
   /** Returns the cleanup function. */
   attach(stream: AudioStream): () => void {
     this.stream = stream;
@@ -121,6 +130,16 @@ class Listener {
       this.stopStream();
       this.stream = null;
     };
+  }
+
+  /** Resolves when a sound can be played without being recorded into a capture, or on abort. */
+  readyForPlayback(signal: AbortSignal): Promise<void> {
+    return this.pipeline.readyForPlayback(signal);
+  }
+
+  /** Closes an open capture without handing it over. */
+  discardCapture(): void {
+    this.machine.discard();
   }
 
   onBuffer = (buffer: AudioStreamBuffer) => {
@@ -196,7 +215,19 @@ class Listener {
     }
   }
 
+  // Recordings of an earlier run: its last capture, and speech files left by a crash.
+  private deleteRecordings(): void {
+    try {
+      for (const entry of new Directory(Paths.cache).list()) {
+        if (entry instanceof File && isRecording(entry.name)) entry.delete();
+      }
+    } catch (error) {
+      console.warn('Could not delete old recordings', error);
+    }
+  }
+
   private async loadAll(): Promise<void> {
+    this.deleteRecordings();
     try {
       const stored = await load();
       this.update({ settings: stored.settings, counts: stored.counts });
@@ -284,11 +315,11 @@ class Listener {
     this.reconcile();
   }
 
-  private async saveCapture(capture: Capture): Promise<void> {
+  private async saveCapture(capture: Capture, wav: Uint8Array): Promise<void> {
     try {
       // A new name for each capture, so the player never reads an older file.
       const file = new File(Paths.cache, `capture-${Date.now()}-${this.captureCount++}.wav`);
-      await file.write(encodeWav(capture.samples, capture.sampleRate));
+      await file.write(wav);
       const previous = this.snapshot.lastCapture;
       this.update({
         lastCapture: {

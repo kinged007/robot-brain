@@ -1,13 +1,17 @@
 import * as Brightness from 'expo-brightness';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useEffect, useState } from 'react';
-import { Animated, AppState, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { AppState, Platform, Pressable, StyleSheet, Text } from 'react-native';
 
+import { assistant, useAssistantView } from '../assistant/assistant';
+import { CameraHost, useTakingPhoto } from '../device/camera';
 import type { Snapshot } from '../listener/listener';
+import { useSettings } from '../settings/store';
+import { useBack } from '../ui/components';
+import { Eyes } from '../ui/Eyes';
+import { face } from '../ui/face';
 
-const DIM = 0.2;
-
-function useDimmedScreen() {
+function useDimmedScreen(brightness: number) {
   useEffect(() => {
     let previous: number | null = null;
     let queue = Promise.resolve();
@@ -17,7 +21,7 @@ function useDimmedScreen() {
     const dim = () =>
       run(async () => {
         previous ??= await Brightness.getBrightnessAsync();
-        await Brightness.setBrightnessAsync(DIM);
+        await Brightness.setBrightnessAsync(brightness);
       });
     const restore = () =>
       run(async () => {
@@ -36,43 +40,7 @@ function useDimmedScreen() {
       subscription.remove();
       restore();
     };
-  }, []);
-}
-
-/** Slow random movement, so the eyes do not stay on the same pixels. */
-function useDrift() {
-  const [position] = useState(() => new Animated.ValueXY());
-  useEffect(() => {
-    const move = () =>
-      Animated.timing(position, {
-        toValue: { x: (Math.random() - 0.5) * 40, y: (Math.random() - 0.5) * 60 },
-        duration: 6000,
-        useNativeDriver: true,
-      }).start();
-    move();
-    const timer = setInterval(move, 8000);
-    return () => clearInterval(timer);
-  }, [position]);
-  return position;
-}
-
-function useBlink() {
-  const [closed, setClosed] = useState(false);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = (isClosed: boolean) => {
-      timer = setTimeout(
-        () => {
-          setClosed(!isClosed);
-          schedule(!isClosed);
-        },
-        isClosed ? 140 : 2500 + Math.random() * 4000,
-      );
-    };
-    schedule(false);
-    return () => clearTimeout(timer);
-  }, []);
-  return closed;
+  }, [brightness]);
 }
 
 const MESSAGES: Partial<Record<Snapshot['status'], string>> = {
@@ -85,45 +53,57 @@ const MESSAGES: Partial<Record<Snapshot['status'], string>> = {
 };
 
 export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: () => void }) {
+  const view = useAssistantView();
+  const { device } = useSettings();
+  const takingPhoto = useTakingPhoto();
   useKeepAwake();
-  useDimmedScreen();
-  const drift = useDrift();
-  const blinking = useBlink();
-
-  useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onExit();
-      return true;
-    });
-    return () => back.remove();
-  }, [onExit]);
+  useDimmedScreen(device.brightness);
+  useBack(onExit);
 
   const healthy = snapshot.status === 'listening' && !snapshot.error;
-  // Applied without a transition, so the eyes change in the frame of the detection.
-  const eye = !healthy ? styles.error : snapshot.capturing ? styles.listening : styles.idle;
+  const problem = view.error ?? (healthy ? null : (snapshot.error ?? MESSAGES[snapshot.status]));
 
   return (
-    <Pressable style={styles.screen} onLongPress={onExit}>
-      <Animated.View style={[styles.eyes, { transform: drift.getTranslateTransform() }]}>
-        {[0, 1].map((i) => (
-          <View key={i} style={[eye, healthy && !snapshot.capturing && blinking && styles.blink]} />
-        ))}
-      </Animated.View>
-      <Text style={styles.message}>
-        {healthy ? '' : (snapshot.error ?? MESSAGES[snapshot.status])}
-      </Text>
-      <Text style={styles.hint}>hold to leave</Text>
+    <Pressable style={styles.screen} onPress={assistant.cancel} onLongPress={onExit}>
+      <Eyes
+        face={face({
+          healthy,
+          capturing: snapshot.capturing,
+          takingPhoto,
+          state: view.state,
+          expression: view.expression,
+        })}
+      />
+      <Text style={styles.action}>{view.action}</Text>
+      <Text style={styles.message}>{problem}</Text>
+      {device.captions && (
+        <>
+          <Text style={styles.transcript} numberOfLines={2}>
+            {view.transcript}
+          </Text>
+          {/* The end of a long reply is the part being spoken. */}
+          <Text style={styles.reply} numberOfLines={4} ellipsizeMode="head">
+            {view.reply}
+          </Text>
+        </>
+      )}
+      <Text style={styles.hint}>tap to stop, hold to leave</Text>
+      <CameraHost facing={device.camera} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#050507', alignItems: 'center', justifyContent: 'center' },
-  eyes: { flexDirection: 'row', gap: 48, height: 180, alignItems: 'center' },
-  idle: { width: 90, height: 110, borderRadius: 45, backgroundColor: '#3a7bd5' },
-  listening: { width: 130, height: 170, borderRadius: 65, backgroundColor: '#4dffb0' },
-  error: { width: 100, height: 18, borderRadius: 9, backgroundColor: '#d5533a' },
-  blink: { height: 8 },
-  message: { color: '#d5533a', marginTop: 32, minHeight: 20, textAlign: 'center' },
+  screen: {
+    flex: 1,
+    backgroundColor: '#050507',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  action: { color: '#3ad5d5', marginTop: 24, minHeight: 20, textAlign: 'center' },
+  message: { color: '#d5533a', marginTop: 8, minHeight: 20, textAlign: 'center' },
+  transcript: { color: '#70707c', marginTop: 8, minHeight: 36, textAlign: 'center' },
+  reply: { color: '#c8c8d0', marginTop: 8, minHeight: 76, textAlign: 'center' },
   hint: { position: 'absolute', bottom: 24, color: '#2a2a30' },
 });
