@@ -1,4 +1,5 @@
 import { encodeWav } from '../audio';
+import { CAPTURE_CONFIG } from '../../defaults';
 import { Capture, CaptureMachine } from '../captureMachine';
 import { Pipeline, Recognizer } from '../pipeline';
 
@@ -12,7 +13,7 @@ const CONFIG = {
   maxSeconds: 10,
 };
 
-type Chunk = { speech?: boolean; wake?: boolean };
+type Chunk = { speech?: boolean; wake?: boolean; flushWake?: boolean };
 
 /** Each chunk is 100 ms and is filled with its index, so captures can be checked for gaps. */
 function setup(script: Chunk[], rate = RATE) {
@@ -25,6 +26,8 @@ function setup(script: Chunk[], rate = RATE) {
   let inFlight = 0;
   let overlapped = false;
   let current = 0;
+  let ends = 0;
+  let flushWake = false;
 
   const native = async <T>(value: T): Promise<T> => {
     if (++inFlight > 1) overlapped = true;
@@ -36,10 +39,13 @@ function setup(script: Chunk[], rate = RATE) {
     spot: (samples) => {
       if (!samples.length) {
         calls.push('flush');
-        return native(null);
+        const keyword = flushWake ? 'HI_ROBOT' : null;
+        flushWake = false;
+        return native(keyword);
       }
       current = Math.round(samples[0] * 1000);
       calls.push(`spot ${current}`);
+      flushWake = Boolean(script[current]?.flushWake);
       return native(script[current]?.wake ? 'HEY_ROBOT' : null);
     },
     isSpeech: (samples) => {
@@ -54,6 +60,7 @@ function setup(script: Chunk[], rate = RATE) {
   const machine = new CaptureMachine(CONFIG, {
     onWake: (keyword) => wakes.push(keyword),
     onCapture: (capture) => captures.push(capture),
+    onEnd: () => ends++,
   });
   const pipeline = new Pipeline(
     machine,
@@ -79,6 +86,7 @@ function setup(script: Chunk[], rate = RATE) {
     speechLengths,
     backlog,
     overlapped: () => overlapped,
+    ends: () => ends,
   };
 }
 
@@ -106,20 +114,26 @@ test('one-breath command: captures the wake phrase and the command without gaps'
   expect(t.errors).toEqual([]);
 });
 
-test('pause after the phrase: the later command is captured', async () => {
-  const t = setup([...speech(7), WAKE, ...times(30), ...speech(8), ...times(20)]);
+test('phrase, 2 s pause, command: handed over at the pause and again with the command', async () => {
+  const t = setup([...speech(7), WAKE, ...times(20), ...speech(8), ...times(20)]);
   await t.run();
-  expect(t.captures[0].reason).toBe('silence');
-  expect(indices(t.captures[0])).toEqual(range(0, 55));
+  expect(t.captures.map((c) => c.reason)).toEqual(['pause', 'silence']);
+  expect(indices(t.captures[0])).toEqual(range(0, 17));
+  expect(indices(t.captures[1])).toEqual(range(0, 45));
+  expect(t.ends()).toBe(1);
 });
 
 test('phrase only: keeps listening before returning to idle', async () => {
   // Speech tail of the phrase continues for 200 ms after the detection.
   const t = setup([...speech(7), WAKE, ...speech(2), ...times(60)]);
-  await t.run();
-  expect(t.captures[0].reason).toBe('no-command');
-  expect(indices(t.captures[0])).toEqual(range(0, 7 + 39));
+  for (let i = 0; i < 7 + 39; i++) t.pipeline.push(t.chunk(i), RATE);
+  await t.pipeline.idle();
+  expect(t.machine.capturing).toBe(true);
+  t.pipeline.push(t.chunk(46), RATE);
+  await t.pipeline.idle();
   expect(t.machine.capturing).toBe(false);
+  expect(t.captures.map((c) => c.reason)).toEqual(['pause']);
+  expect(t.ends()).toBe(1);
 });
 
 test('continuous speech ends at the maximum length', async () => {
@@ -176,11 +190,55 @@ test('second wake after a capture', async () => {
   expect(indices(t.captures[1])).toContain(35);
 });
 
-test('a keyword during a capture does not start another', async () => {
-  const t = setup([WAKE, ...speech(8), WAKE, ...times(20)]);
+test('a wake during a capture ends it and starts one with its own pre-roll and limit', async () => {
+  // The second wake is close to the limit of the first capture.
+  const t = setup([WAKE, ...speech(94), WAKE, ...speech(30), ...times(20)]);
   await t.run();
-  expect(t.wakes).toHaveLength(1);
-  expect(t.captures).toHaveLength(1);
+  expect(t.wakes).toHaveLength(2);
+  expect(t.captures.map((c) => c.reason)).toEqual(['new-wake', 'silence']);
+  expect(indices(t.captures[0])).toEqual(range(0, 95));
+  expect(indices(t.captures[1])).toEqual(range(76, 135));
+  expect(t.ends()).toBe(2);
+});
+
+test('a keyword found while decoding the rest of a chunk is a wake too', async () => {
+  const t = setup([{ ...WAKE, flushWake: true }, ...speech(8), ...times(20)]);
+  await t.run();
+  expect(t.wakes).toEqual(['HEY_ROBOT', 'HI_ROBOT']);
+  expect(t.captures.map((c) => c.reason)).toEqual(['new-wake', 'silence']);
+  expect(t.calls.slice(0, 4)).toEqual(['spot 0', 'flush', 'flush', 'spot 1']);
+});
+
+describe('a short one-breath command is handed over soon after it ends', () => {
+  const CHUNK_MS = 20;
+  const PHRASE_MS = 700;
+  const HANGOVER_MS = 100;
+  const cases = [350, 500, 900].flatMap((command) =>
+    [100, 300, 500, 700].map((delay) => [command, delay]),
+  );
+
+  test.each(cases)('command %i ms, detection delay %i ms', (command, delay) => {
+    const end = 1000 + PHRASE_MS + command;
+    let now = 0;
+    const handovers: { at: number; capture: Capture }[] = [];
+    const machine = new CaptureMachine(CAPTURE_CONFIG, {
+      onWake: () => {},
+      onCapture: (capture) => handovers.push({ at: now, capture }),
+      onEnd: () => {},
+    });
+    while (now < 10_000) {
+      const start = now;
+      now += CHUNK_MS;
+      machine.audio(new Float32Array((RATE * CHUNK_MS) / 1000), RATE);
+      if (now === 1000 + PHRASE_MS + delay) machine.wake('HEY_ROBOT');
+      machine.voice(start >= 1000 && start < end + HANGOVER_MS);
+    }
+    const first = handovers.find(({ at, capture }) => {
+      const from = at - (capture.samples.length / RATE) * 1000;
+      return from <= 1000 && at >= end;
+    });
+    expect(first?.at).toBeLessThanOrEqual(end + (CAPTURE_CONFIG.endSilenceSeconds + 0.2) * 1000);
+  });
 });
 
 test('a failed native call is reported and the audio stays in the capture', async () => {

@@ -88,13 +88,20 @@ export class Pipeline {
 
     this.machine.audio(samples, sampleRate);
     // A failed native call must not stop the capture from reaching its end.
-    let keyword = await this.recognizer.spot(samples, sampleRate).catch(this.report(null));
+    let keyword = await this.spot(samples, sampleRate);
     if (keyword) this.machine.wake(keyword);
     const speech = await this.recognizer
       .isSpeech(resample(samples, sampleRate, VAD_SAMPLE_RATE))
       .catch(this.report(false));
     this.machine.voice(speech);
     // Decode what is left after a keyword now, so it does not wait for the next chunk.
-    while (keyword) keyword = await this.recognizer.spot(new Float32Array(0), sampleRate);
+    while (keyword) {
+      keyword = await this.spot(new Float32Array(0), sampleRate);
+      if (keyword) this.machine.wake(keyword);
+    }
+  }
+
+  private spot(samples: Float32Array, sampleRate: number): Promise<string | null> {
+    return this.recognizer.spot(samples, sampleRate).catch(this.report(null));
   }
 }

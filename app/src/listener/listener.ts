@@ -11,8 +11,9 @@ import { AppState } from 'react-native';
 
 import RecordingFeedback from '../../modules/recording-feedback';
 import { encodeWav } from '../core/audio';
-import { Capture, CaptureMachine, EndReason } from '../core/captureMachine';
+import { Capture, CaptureMachine } from '../core/captureMachine';
 import { Pipeline } from '../core/pipeline';
+import { audioMissing, CHECK_MS } from '../core/watchdog';
 import { CAPTURE_CONFIG, DEFAULT_SETTINGS, Settings } from '../defaults';
 import { prepareChime, wakeFeedback } from './feedback';
 import { initSpotter, loadModels, recognizer } from './recognizer';
@@ -21,7 +22,7 @@ import { Counts, load, save } from './store';
 /** `listening` is set only while audio is arriving. */
 export type Status = 'loading' | 'off' | 'starting' | 'listening' | 'no-audio' | 'denied' | 'playing';
 
-export type LastCapture = { uri: string; seconds: number; reason: EndReason };
+export type LastCapture = { uri: string; seconds: number; reason: Capture['reason'] };
 
 export type Snapshot = {
   status: Status;
@@ -37,7 +38,6 @@ export type Snapshot = {
   counts: Counts;
 };
 
-const NO_AUDIO_MS = 1000;
 const RESTART_MS = 3000;
 // expo-audio on iOS deactivates the session 100 ms after a stream or player stops, which would end a
 // stream started before then.
@@ -67,6 +67,8 @@ class Listener {
   private lastAudioAt = 0;
   private startedAt = 0;
   private stoppedAt = 0;
+  private checkedAt = 0;
+  private saves = Promise.resolve();
   private captureCount = 0;
   private queue = Promise.resolve();
 
@@ -80,10 +82,11 @@ class Listener {
       });
       this.persist();
     },
+    // In order, so that a `pause` capture cannot replace the longer one that follows it.
     onCapture: (capture) => {
-      this.update({ capturing: false });
-      void this.saveCapture(capture);
+      this.saves = this.saves.then(() => this.saveCapture(capture));
     },
+    onEnd: () => this.update({ capturing: false }),
   });
 
   private pipeline = new Pipeline(
@@ -109,7 +112,7 @@ class Listener {
   attach(stream: AudioStream): () => void {
     this.stream = stream;
     const appState = AppState.addEventListener('change', () => this.reconcile());
-    const watchdog = setInterval(() => this.checkAudio(), 500);
+    const watchdog = setInterval(() => this.checkAudio(), CHECK_MS);
     this.loading ??= this.loadAll();
     void this.loading.then(() => this.reconcile());
     return () => {
@@ -268,10 +271,12 @@ class Listener {
   }
 
   private checkAudio(): void {
-    if (!this.shouldRun() || this.snapshot.status === 'denied') return;
     const now = Date.now();
-    const silentFor = now - Math.max(this.lastAudioAt, this.startedAt);
-    if (this.running && silentFor < NO_AUDIO_MS) return;
+    const previousCheck = this.checkedAt;
+    this.checkedAt = now;
+    if (!this.shouldRun() || this.snapshot.status === 'denied') return;
+    const lastAudio = Math.max(this.lastAudioAt, this.startedAt);
+    if (this.running && !audioMissing(now, previousCheck, lastAudio)) return;
     this.update({ status: 'no-audio' });
     if (now - this.startedAt < RESTART_MS) return;
     this.startedAt = now;

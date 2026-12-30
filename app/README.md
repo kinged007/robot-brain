@@ -38,9 +38,12 @@ computer, add `--variant release` (Android) or `--configuration Release` (iOS). 
 1. Open the app, allow the microphone, and wait for the status `listening`.
 2. Say "hey robot turn left" in one breath. The status changes to `capturing` and the phone vibrates.
 3. After about a second of silence, press **Play last capture**. It must contain the whole sentence,
-   starting before "hey". Listening pauses while it plays.
-4. Say "hey robot", wait two or three seconds, then say a command. Both must be in the capture.
-5. Say only "hey robot". The capture ends after about 5 seconds (`no-command`).
+   starting before "hey". Listening pauses while it plays, which ends an open capture.
+4. Say "hey robot", wait two or three seconds, then say a command. A capture appears `at a pause`
+   while the status stays `capturing`, and is replaced by one with both parts after the command.
+5. Say only "hey robot". A capture appears `at a pause`, and the status returns to `listening` after
+   about 5 seconds.
+   A second "hey robot" during a capture ends it and starts a new one.
 6. Repeat from different distances and with noise. Press **I said it and it missed** or
    **False wake** when that happens, and adjust threshold, score and trailing blanks.
 7. Watch `backlog`: it must stay near 0. A growing value means the phone cannot decode in real time.

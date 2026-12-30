@@ -75,7 +75,9 @@ export function LabScreen({ snapshot, onBotMode }: { snapshot: Snapshot; onBotMo
 
       {lastCapture && (
         <Button
-          label={`Play last capture (${lastCapture.seconds.toFixed(1)} s, ended: ${lastCapture.reason})`}
+          label={`Play last capture (${lastCapture.seconds.toFixed(1)} s, ${
+            lastCapture.reason === 'pause' ? 'at a pause' : `ended: ${lastCapture.reason}`
+          })`}
           onPress={() => void listener.play()}
         />
       )}

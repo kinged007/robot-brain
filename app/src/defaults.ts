@@ -38,7 +38,7 @@ export const CAPTURE_CONFIG = {
 export const VAD_CONFIG = {
   threshold: 0.5,
   minSilenceDuration: 0.1,
-  minSpeechDuration: 0.25,
+  minSpeechDuration: 0.1,
   maxSpeechDuration: 30,
 };
 
