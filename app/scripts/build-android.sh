@@ -20,11 +20,13 @@ done
 
 CI=1 npx expo prebuild --platform android --no-install
 
+# The expo-camera config plugin has no option for the document scanner.
 # Kotlin compiles inside the Gradle process so that one heap limit covers both.
 (cd android && nice ./gradlew app:assembleRelease \
   --no-daemon --max-workers="${GRADLE_WORKERS:-4}" --build-cache \
   -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
   -Pkotlin.compiler.execution.strategy=in-process \
-  -PreactNativeArchitectures=arm64-v8a)
+  -PreactNativeArchitectures=arm64-v8a \
+  -Pexpo.camera.document-scanner-enabled=false)
 
 echo "APK: $PWD/android/app/build/outputs/apk/release/app-release.apk"
