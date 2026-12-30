@@ -26,7 +26,10 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.example.robotbrain",
       "blockedPermissions": [
-        "android.permission.WRITE_SETTINGS"
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
