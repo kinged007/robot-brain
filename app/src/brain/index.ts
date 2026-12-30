@@ -1,17 +1,19 @@
+import { RobotBrain } from './brain';
+import { fetchModels } from './models';
 import type { Brain, BrainDeps, Provider } from './types';
 
 export type * from './types';
 
-export function createBrain(_deps: BrainDeps): Brain {
-  throw new Error('Not implemented');
+export function createBrain(deps: BrainDeps): Brain {
+  return new RobotBrain(deps);
 }
 
 /** Model ids the server offers. Also serves as the connection test in the settings. */
 export async function listModels(
-  _provider: Provider,
-  _apiKey: string | null,
-  _fetch: typeof fetch,
-  _signal: AbortSignal,
+  provider: Provider,
+  apiKey: string | null,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
 ): Promise<string[]> {
-  throw new Error('Not implemented');
+  return fetchModels(provider, apiKey, fetcher, signal);
 }
