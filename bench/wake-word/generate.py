@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import multiprocessing as mp
+import shutil
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -19,12 +20,11 @@ from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
 
 SR = 16000
 # One inference thread per process.
-WORKERS = 9
+WORKERS = 3
 GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 OPENSLR = "https://www.openslr.org/resources/12"
 ARCHIVES = {
     "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01": f"{GH}/kws-models",
-    "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile": f"{GH}/kws-models",
     "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20": f"{GH}/kws-models",
     "vits-piper-en_US-libritts_r-medium": f"{GH}/tts-models",
     "vits-piper-en_GB-vctk-medium": f"{GH}/tts-models",
@@ -64,13 +64,18 @@ def fetch(data):
         archive, out = data / "dl" / (name + ext), data / "x" / name
         if out.exists():
             continue
+        # Both steps write to a .part path first, so an interrupted run repeats them.
         if not archive.exists():
             print("downloading", name, flush=True)
-            urllib.request.urlretrieve(f"{base}/{name}{ext}", archive)
-        print(name, hashlib.sha256(archive.read_bytes()).hexdigest())
-        out.mkdir(parents=True)
+            urllib.request.urlretrieve(f"{base}/{name}{ext}", f"{archive}.part")
+            Path(f"{archive}.part").rename(archive)
+        print(name, hashlib.sha256(archive.read_bytes()).hexdigest(), flush=True)
+        part = data / "x" / f"{name}.part"
+        shutil.rmtree(part, ignore_errors=True)
+        part.mkdir(parents=True)
         with tarfile.open(archive) as tar:
-            tar.extractall(out, filter="data")
+            tar.extractall(part, filter="data")
+        part.rename(out)
 
 
 def voice_paths(data, key):

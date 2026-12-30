@@ -10,6 +10,7 @@
 import argparse
 import json
 import multiprocessing as mp
+import os
 import time
 from pathlib import Path
 
@@ -26,7 +27,7 @@ CHUNK = SR // 10
 # Streams decoded together. Detections are the same as with one stream, at under half the compute.
 BATCH = 16
 # Processes, one inference thread each.
-WORKERS = 4
+WORKERS = 3
 # False wakes per hour of speech that a selected setting may not exceed on the tune set.
 FA_BUDGET = 10.0
 
@@ -45,19 +46,16 @@ MODELS = {
     "zhen-c8-fp32": variant(ZHEN, "zhen", Z8, False),
     "zhen-c8-int8": variant(ZHEN, "zhen", Z8, True),
 }
-SWEPT = ["giga-fp32", "zhen-c16-fp32", "zhen-c8-fp32"]
-# (score, threshold), from the app default to very sensitive.
-LADDER = [(1.5, 0.25), (2.0, 0.1), (3.0, 0.05), (5.0, 0.1), (5.0, 0.02)]
 APP_DEFAULT = dict(score=1.5, threshold=0.25, blanks=2, paths=4, gate=False)
 # Seconds of extra lead-in, spread over the clips. It covers two periods of the engine's silence reset.
 EXTRA_LEAD = 3.2
 # Chunks of audio replayed into the new stream when the gate restarts it.
 PREROLL = 3
-# Seconds of audio per negative set (0: all). "pos" and "near" are 1 for half the clips, 0 for all.
-TUNE = {"pos": 1, "near": 1, "speech": 600, "speechnoisy": 300}
-# The recommended setting hears all test negatives; comparison settings hear 20 minutes of them.
+# Per set: seconds of speech, or for "pos" and "near" the share of clips (0: all, 2: half, 4: quarter).
+TUNE = {"pos": 4, "near": 4, "speech": 600, "speechnoisy": 300}
+# The recommended setting hears every held-out clip and 1.5 h of speech.
 TEST = {"pos": 0, "near": 0, "speech": 3600, "speechnoisy": 1800}
-COMPARE = {"pos": 1, "near": 1, "speech": 600, "speechnoisy": 300}
+COMPARE = {"pos": 2, "near": 2, "speech": 600, "speechnoisy": 300}
 
 
 def model_dir(data, name):
@@ -161,8 +159,8 @@ def run_job(job):
         seconds = len(samples) / SR
     else:
         if limit:
-            # Half the clips of each speaker, still covering every case and noise condition.
-            items = [x for n, x in enumerate(items) if (n + n // 6 if kind == "near" else n % 4 + n // 24) % 2 == 0]
+            # A share of each speaker's clips that still covers every case and noise condition.
+            items = [x for n, x in enumerate(items) if (n + n // 6 if kind == "near" else n % 4 + n // 24) % limit == 0]
         order = sorted(range(len(items)), key=lambda n: items[n]["len"])
         out, seconds = [None] * len(items), sum(x["len"] for x in items) / SR
         for b in range(0, len(order), BATCH):
@@ -187,7 +185,14 @@ def run(data, plan):
     """Run every job not yet in results/jobs.jsonl and summarize each (config, phrase, split, sets) of plan."""
     path = data / "results" / "jobs.jsonl"
     path.parent.mkdir(exist_ok=True)
-    rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    rows = []
+    for x in path.read_text().splitlines() if path.exists() else []:
+        try:
+            rows.append(json.loads(x))
+        except json.JSONDecodeError:
+            pass  # a row cut off by an interrupted run is computed again
+    if path.exists():
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     by = {key(r): r for r in rows}
     jobs = {}
     for config, pid, split, kinds in plan:
@@ -201,6 +206,7 @@ def run(data, plan):
         for i, row in enumerate(pool.imap_unordered(run_job, jobs.values())):
             f.write(json.dumps(row) + "\n")
             f.flush()
+            os.fsync(f.fileno())
             by[key(row)] = row
             if i % 10 == 9:
                 print(f"  {i + 1}/{len(jobs)} after {time.time() - began:.0f} s", flush=True)
@@ -256,7 +262,7 @@ def save(name, results):
     (out / f"{name}.json").write_text("[\n" + ",\n".join(json.dumps(r) for r in results) + "\n]\n")
     text = "".join(f"{r.get('name', ''):22} {line(r)}\n" for r in results)
     (out / f"{name}.txt").write_text(text)
-    print(text)
+    print(text, flush=True)
 
 
 def stage_phase(data):
@@ -267,39 +273,37 @@ def stage_phase(data):
     out = []
     for model in ("giga-fp32", "zhen-c16-fp32"):
         kws = spotter(data, dict(model=model, score=2.0, threshold=0.1, blanks=1, paths=4), "hey_robot")
-        for lead in (0.1, 0.5, 0.9, 1.3, 1.4, 1.5, 1.6, 1.7, 2.1, 2.5, 3.0):
-            extra = int((lead - 1.5) * SR)
-            clips = []
-            for x in items:
-                audio = pcm[x["start"] : x["start"] + x["len"]]
-                quiet = (rng.standard_normal(max(extra, 0)) * 7).astype(np.int16)
-                clips.append(np.concatenate([quiet, audio[max(-extra, 0) :]]))
-            found = stream(kws, clips, [(lead, x["end"] + extra / SR + 1.5) for x in items])
-            out.append(f"{model:14} lead-in {lead:.1f} s: detected {sum(map(bool, found))}/{len(items)}")
-            print(out[-1], flush=True)
+        for gate in (False, True):
+            for lead in (0.9, 1.4, 1.5, 1.6, 3.0):
+                extra = int((lead - 1.5) * SR)
+                clips = []
+                for x in items:
+                    audio = pcm[x["start"] : x["start"] + x["len"]]
+                    quiet = (rng.standard_normal(max(extra, 0)) * 7).astype(np.int16)
+                    clips.append(np.concatenate([quiet, audio[max(-extra, 0) :]]))
+                found = stream(kws, clips, [(lead, x["end"] + extra / SR + 1.5) for x in items], gate)
+                out.append(f"{model:14} gate={int(gate)} lead-in {lead:.1f} s: detected {sum(map(bool, found))}/{len(items)}")
+                print(out[-1], flush=True)
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / "phase.txt").write_text("\n".join(out) + "\n")
 
 
-def plan_for(configs, sets):
-    return [(c, p, "tune", sets) for c in configs for p in PHRASES]
-
-
 def stage_tune(data):
-    ladder = [(2.0, 0.1), (3.0, 0.05), (5.0, 0.1)]
-    base = dict(blanks=1, paths=4, gate=False)
-    main = [dict(base, model=m, score=s, threshold=t, gate=g) for s, t in ladder
-            for m in ("giga-fp32", "zhen-c16-fp32") for g in (True, False)]
-    main += [dict(APP_DEFAULT, model=m) for m in ("giga-fp32", "zhen-c16-fp32")]
-    extra = [dict(base, model=m, score=3.0, threshold=0.05, gate=True)
-             for m in MODELS if m not in ("giga-fp32", "zhen-c16-fp32")]
-    results = run(data, plan_for(main + extra, TUNE))
-    plan = []
-    for pid in PHRASES:
-        best = settings(select([r for r in results if r["pid"] == pid]))
-        for change in (dict(blanks=0), dict(blanks=2), dict(blanks=4), dict(paths=8)):
-            plan.append((dict(best, **change), pid, "tune", TUNE))
-    save("tune", results + run(data, plan))
+    """A short list, narrowed per phrase: model and gate, then sensitivity, then one change at a time."""
+    rows = []
+
+    def add(plan):
+        rows.extend(run(data, [(c, p, "tune", TUNE) for c, p in plan]))
+        save("tune", rows)
+
+    def best(pid):
+        return settings(select([r for r in rows if r["pid"] == pid]))
+
+    start = dict(score=3.0, threshold=0.05, blanks=1, paths=4)
+    add([(dict(start, model=m, gate=g), p) for g in (True, False) for m in ("giga-fp32", "zhen-c16-fp32")
+         for p in PHRASES])
+    add([(dict(best(p), score=s, threshold=t), p) for s, t in ((2.0, 0.1), (5.0, 0.05)) for p in PHRASES])
+    add([(dict(best(p), **change), p) for change in (dict(blanks=0), dict(blanks=2), dict(paths=8)) for p in PHRASES])
 
 
 def stage_test(data):
@@ -313,14 +317,19 @@ def stage_test(data):
                       "app defaults": dict(APP_DEFAULT, model=best["model"]),
                       "same, gate flipped": dict(best, gate=not best["gate"]),
                       "same, blanks 0": dict(best, blanks=0),
+                      "same, blanks 1": dict(best, blanks=1),
                       "same, blanks 2": dict(best, blanks=2),
+                      "same, blanks 4": dict(best, blanks=4),
+                      "same, int8": dict(best, model=best["model"].replace("fp32", "int8")),
                       "other family, tuned": settings(select(other))}
     names = list(named[next(iter(PHRASES))])
-    plan = [(named[pid][name], pid, "test", TEST if name == "recommended" else COMPARE)
-            for name in names for pid in PHRASES]
-    rows = run(data, plan)
-    labels = [name for name in names for _ in PHRASES]
-    save("test", sorted((dict(r, name=n) for r, n in zip(rows, labels)), key=lambda r: r["pid"]))
+    entries = [(name, pid, named[pid][name], TEST if named[pid][name] == named[pid]["recommended"] else COMPARE)
+               for name in names for pid in PHRASES]
+    results = []
+    for name in names:
+        group = [e for e in entries if e[0] == name]
+        results += [dict(r, name=name) for r in run(data, [(c, p, "test", s) for _, p, c, s in group])]
+        save("test", sorted(results, key=lambda r: r["pid"]))
 
 
 def stage_cost(data):

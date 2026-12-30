@@ -6,3 +6,4 @@ models/
 *.tar.bz2
 *.tar.gz
 *.onnx
+*.log
