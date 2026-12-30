@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 
-import type { Face, Motion } from './eyes';
+import type { Face, Motion } from './face';
 
 /** Slow random movement, so the eyes do not stay on the same pixels. */
 function useDrift() {

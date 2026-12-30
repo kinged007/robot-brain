@@ -1,0 +1,309 @@
+// The real listener, capture machine, wake events and assistant, with a fake microphone, keyword
+// spotter, speaker and brain.
+import type { BrainDeps } from '../../brain/types';
+
+const RATE = 16000;
+const CHUNK_MS = 50;
+const CHUNK = (RATE * CHUNK_MS) / 1000;
+
+// Each sound has its own level, so that the fake brain can tell what a capture contains.
+const QUIET = 0.01;
+const PHRASE = 0.1;
+const COMMAND = 0.3;
+const MORE = 0.4;
+const ECHO = 0.6;
+
+const mockWorld = {
+  words: [] as [number, string][],
+  permission: true,
+  wake: false,
+  deps: null as unknown as BrainDeps,
+  turns: [] as string[],
+  replies: [] as string[],
+  captures: [] as string[],
+  speaking: false,
+  started: 0,
+  spoken: 0,
+};
+
+jest.mock('expo-audio', () => ({
+  getRecordingPermissionsAsync: async () => ({ granted: mockWorld.permission, canAskAgain: false }),
+  requestRecordingPermissionsAsync: async () => ({ granted: false }),
+  setAudioModeAsync: async () => {},
+  createAudioPlayer: jest.fn(),
+}));
+jest.mock('expo-file-system', () => ({
+  Paths: { cache: 'cache', document: 'document' },
+  File: class {
+    uri = 'file';
+    async write() {}
+    delete() {}
+  },
+  Directory: class {
+    list() {
+      return [];
+    }
+  },
+}));
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+jest.mock('../../../modules/recording-feedback', () => null);
+jest.mock('../../listener/feedback', () => ({
+  prepareChime: async () => {},
+  wakeFeedback: () => {},
+}));
+jest.mock('../../listener/store', () => ({
+  load: async () => ({
+    settings: jest.requireActual('../../defaults').DEFAULT_SETTINGS,
+    counts: { wakes: 0, missed: 0, falseWakes: 0 },
+  }),
+  save: () => {},
+}));
+jest.mock('../../listener/recognizer', () => ({
+  loadModels: async () => {},
+  initSpotter: async () => {},
+  recognizer: {
+    spot: async (samples: Float32Array) => {
+      if (!samples.length || !mockWorld.wake) return null;
+      mockWorld.wake = false;
+      return 'HEY_ROBOT';
+    },
+    isSpeech: async (samples: Float32Array) => samples[0] > 0.05,
+    reset: async () => {},
+  },
+}));
+jest.mock('../../settings/store', () => ({ getApiKey: async () => null }));
+jest.mock('../../device/camera', () => ({ camera: {} }));
+jest.mock('../../device/audioOut', () => ({
+  createAudioOut: () => ({
+    play: async () => {},
+    speak: (text: string, _voice: unknown, signal: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        mockWorld.speaking = true;
+        mockWorld.started++;
+        const end = () => {
+          clearTimeout(timer);
+          mockWorld.speaking = false;
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          mockWorld.spoken++;
+          end();
+        }, 1500);
+        signal.addEventListener('abort', end);
+      }),
+  }),
+}));
+
+/** Behaves like the brain: a longer capture with a different transcript replaces the turn. */
+jest.mock('../../brain', () => ({
+  createBrain: (deps: BrainDeps) => {
+    mockWorld.deps = deps;
+    let turn = new AbortController();
+    let command = '';
+    let cancelled = false;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const interrupt = () => {
+      turn.abort();
+      command = '';
+    };
+    return {
+      configure() {},
+      forget: interrupt,
+      sendText() {},
+      wake() {
+        cancelled = false;
+        interrupt();
+      },
+      cancel() {
+        cancelled = true;
+        interrupt();
+      },
+      async capture(_captureId: number, wav: Uint8Array) {
+        if (cancelled) return;
+        const view = new DataView(wav.buffer);
+        let levels = new Set<number>();
+        for (let i = 44; i < wav.length; i += 2) {
+          const level = Math.round((view.getInt16(i, true) / 0x7fff) * 10) / 10;
+          // As the brain does, drop everything up to the last wake phrase.
+          if (level === 0.1) levels = new Set();
+          else levels.add(level);
+        }
+        const heard = mockWorld.words
+          .filter(([level]) => levels.has(level))
+          .map(([, word]) => word)
+          .join(' ');
+        mockWorld.captures.push(heard);
+        await sleep(500);
+        if (!heard || heard === command) return;
+        turn.abort();
+        const mine = (turn = new AbortController());
+        command = heard;
+        await sleep(700);
+        if (mine.signal.aborted) return;
+        mockWorld.turns.push(heard);
+        await sleep(700);
+        if (mine.signal.aborted) return;
+        mockWorld.replies.push(heard);
+        await deps.audioOut.speak('Turned left.', undefined, mine.signal);
+      },
+    };
+  },
+}));
+
+type Script = (ms: number) => number;
+
+async function start() {
+  jest.resetModules();
+  // Required after the reset, so that each test has a new listener.
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { listener } = require('../../listener/listener') as typeof import('../../listener/listener');
+  const { assistant } = require('../assistant') as typeof import('../assistant');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const stream = { start: async () => {}, stop: () => {} };
+  const detach = listener.attach(stream as never);
+  listener.listen({ onWake: assistant.wake, onCapture: assistant.capture });
+  await jest.advanceTimersByTimeAsync(500);
+
+  let now = 0;
+  /** Feeds the microphone until `until`. The reply is audible to it, but quieter than the user. */
+  async function run(until: number, script: Script = () => QUIET, wakes: number[] = []) {
+    for (; now < until; now += CHUNK_MS) {
+      if (wakes.includes(now)) mockWorld.wake = true;
+      const user = script(now);
+      const level = user === QUIET && mockWorld.speaking ? ECHO : user;
+      listener.onBuffer({
+        data: new Float32Array(CHUNK).fill(level).buffer,
+        channels: 1,
+        sampleRate: RATE,
+        timestamp: now,
+      } as never);
+      await jest.advanceTimersByTimeAsync(CHUNK_MS);
+    }
+  }
+  return { listener, assistant, run, detach };
+}
+
+/** "hey robot" from 500 to 1100 ms, then the command without a gap. */
+const spoken =
+  (commandMs: number, more?: [number, number]): Script =>
+  (ms) => {
+    if (ms >= 500 && ms < 1100) return PHRASE;
+    if (ms >= 1100 && ms < 1100 + commandMs) return COMMAND;
+    if (more && ms >= more[0] && ms < more[1]) return MORE;
+    return QUIET;
+  };
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  Object.assign(mockWorld, {
+    words: [
+      [COMMAND, 'turn'],
+      [MORE, 'more'],
+      [ECHO, 'echo'],
+    ],
+    permission: true,
+    wake: false,
+    turns: [],
+    replies: [],
+    captures: [],
+    speaking: false,
+    started: 0,
+    spoken: 0,
+  });
+});
+
+let app: Awaited<ReturnType<typeof start>>;
+afterEach(() => app.detach());
+
+const cases = [350, 500, 900].flatMap((command) => [100, 300, 700].map((delay) => [command, delay]));
+
+test.each(cases)(
+  'a %i ms command detected after %i ms gives one turn and one reply, despite the echo',
+  async (commandMs, delay) => {
+    app = await start();
+    await app.run(12000, spoken(commandMs), [1100 + delay]);
+    expect(mockWorld.turns).toEqual(['turn']);
+    expect(mockWorld.replies).toEqual(['turn']);
+    expect(mockWorld.spoken).toBe(1);
+    expect(app.listener.getSnapshot().capturing).toBe(false);
+  },
+);
+
+test('speech waits while the user talks again, and nothing the user says is lost', async () => {
+  app = await start();
+  // The first reply is ready at about 4700 ms, while the user speaks.
+  const script = spoken(500, [3400, 6000]);
+  await app.run(6000, script, [1200]);
+  expect(mockWorld.replies).toEqual(['turn']);
+  expect(mockWorld.started).toBe(0);
+  expect(app.listener.getSnapshot().capturing).toBe(true);
+
+  await app.run(14000, script);
+  expect(mockWorld.turns).toEqual(['turn', 'turn more']);
+  expect(mockWorld.replies).toEqual(['turn', 'turn more']);
+  expect(mockWorld.spoken).toBe(1);
+  expect(mockWorld.captures).not.toContain('turn echo');
+  expect(mockWorld.captures).not.toContain('turn more echo');
+});
+
+test('a wake during playback stops it and starts the next turn', async () => {
+  app = await start();
+  await app.run(5000, spoken(500), [1200]);
+  expect(mockWorld.speaking).toBe(true);
+  const again: Script = (ms) => {
+    if (ms >= 5000 && ms < 5400) return PHRASE;
+    return ms >= 5600 && ms < 6100 ? MORE : QUIET;
+  };
+  await app.run(5450, again, [5350]);
+  expect(mockWorld.speaking).toBe(false);
+  expect(app.listener.getSnapshot().capturing).toBe(true);
+
+  await app.run(14000, again);
+  expect(mockWorld.turns).toEqual(['turn', 'more']);
+  expect(mockWorld.spoken).toBe(1);
+});
+
+test('cancel closes the open capture without handing it over', async () => {
+  app = await start();
+  const script = spoken(500, [2000, 2500]);
+  await app.run(1500, script, [1200]);
+  expect(app.listener.getSnapshot().capturing).toBe(true);
+  app.assistant.cancel();
+  expect(app.listener.getSnapshot().capturing).toBe(false);
+  await app.run(9000, script);
+  expect(mockWorld.captures).toEqual([]);
+});
+
+test('abort ends the wait at once', async () => {
+  app = await start();
+  await app.run(1500, spoken(500), [1200]);
+  const controller = new AbortController();
+  let done = false;
+  void mockWorld.deps.audioOut.speak('Later', undefined, controller.signal).then(() => (done = true));
+  await jest.advanceTimersByTimeAsync(0);
+  expect(done).toBe(false);
+  controller.abort();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(done).toBe(true);
+  expect(mockWorld.started).toBe(0);
+});
+
+test('the wait ends if the listener is stopped', async () => {
+  app = await start();
+  await app.run(1500, spoken(500), [1200]);
+  void mockWorld.deps.audioOut.speak('Later', undefined, new AbortController().signal);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockWorld.started).toBe(0);
+  app.listener.setWanted(false);
+  await jest.advanceTimersByTimeAsync(10);
+  expect(mockWorld.started).toBe(1);
+});
+
+test('speech starts at once without microphone permission', async () => {
+  mockWorld.permission = false;
+  app = await start();
+  app.assistant.wake(1);
+  void mockWorld.deps.audioOut.speak('Hello', undefined, new AbortController().signal);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockWorld.started).toBe(1);
+});

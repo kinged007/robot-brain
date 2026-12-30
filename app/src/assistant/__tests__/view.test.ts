@@ -24,6 +24,15 @@ test('later transcripts and replies of a turn replace the earlier text', () => {
   expect(view.reply).toBe('');
 });
 
+test('a new transcript clears the previous reply caption', () => {
+  const view = run(
+    { type: 'transcript', text: 'turn left' },
+    { type: 'reply', text: 'Turning left.' },
+    { type: 'transcript', text: 'turn left and then right' },
+  );
+  expect(view.reply).toBe('');
+});
+
 test('typed text is listed once', () => {
   const view = run({ type: 'sent', text: 'hello' }, { type: 'transcript', text: 'hello' });
   expect(texts(view)).toEqual([['user', 'hello']]);

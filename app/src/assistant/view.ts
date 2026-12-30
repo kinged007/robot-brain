@@ -87,6 +87,8 @@ export function reduce(view: View, event: ViewEvent): View {
         ...view,
         messages: listed ? view.messages : put(view.messages, 'user', event.text),
         transcript: event.text,
+        // A longer capture can replace a turn that has already replied.
+        reply: '',
       };
     }
     case 'reply':

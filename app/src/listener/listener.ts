@@ -6,12 +6,13 @@ import {
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
 } from 'expo-audio';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 
 import RecordingFeedback from '../../modules/recording-feedback';
 import { Capture, CaptureMachine } from '../core/captureMachine';
 import { Pipeline } from '../core/pipeline';
+import { isRecording } from '../core/recordings';
 import { WakeEvents, WakeListener } from '../core/wakeEvents';
 import { audioMissing, CHECK_MS } from '../core/watchdog';
 import { CAPTURE_CONFIG, DEFAULT_SETTINGS, Settings } from '../defaults';
@@ -131,6 +132,16 @@ class Listener {
     };
   }
 
+  /** Resolves when a sound can be played without being recorded into a capture, or on abort. */
+  readyForPlayback(signal: AbortSignal): Promise<void> {
+    return this.pipeline.readyForPlayback(signal);
+  }
+
+  /** Closes an open capture without handing it over. */
+  discardCapture(): void {
+    this.machine.discard();
+  }
+
   onBuffer = (buffer: AudioStreamBuffer) => {
     if (!this.running) return;
     const interleaved = new Float32Array(buffer.data);
@@ -204,7 +215,19 @@ class Listener {
     }
   }
 
+  // Recordings of an earlier run: its last capture, and speech files left by a crash.
+  private deleteRecordings(): void {
+    try {
+      for (const entry of new Directory(Paths.cache).list()) {
+        if (entry instanceof File && isRecording(entry.name)) entry.delete();
+      }
+    } catch (error) {
+      console.warn('Could not delete old recordings', error);
+    }
+  }
+
   private async loadAll(): Promise<void> {
+    this.deleteRecordings();
     try {
       const stored = await load();
       this.update({ settings: stored.settings, counts: stored.counts });

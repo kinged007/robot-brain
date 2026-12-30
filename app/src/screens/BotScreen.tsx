@@ -9,7 +9,7 @@ import type { Snapshot } from '../listener/listener';
 import { useSettings } from '../settings/store';
 import { useBack } from '../ui/components';
 import { Eyes } from '../ui/Eyes';
-import { face } from '../ui/eyes';
+import { face } from '../ui/face';
 
 function useDimmedScreen(brightness: number) {
   useEffect(() => {

@@ -5,8 +5,10 @@ import { Brain, BrainConfig, createBrain } from '../brain';
 import { createAudioOut } from '../device/audioOut';
 import { createSimulatedBody } from '../device/body';
 import { camera } from '../device/camera';
+import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
+import { gateAudioOut } from './gatedAudioOut';
 import { INITIAL_VIEW, reduce, ViewEvent } from './view';
 
 const ERROR_MS = 6000;
@@ -27,7 +29,7 @@ function dispatch(event: ViewEvent): void {
 export const appFetch = fetch as unknown as typeof globalThis.fetch;
 
 const body = createSimulatedBody((action) => dispatch({ type: 'action', action }));
-const audioOut = createAudioOut();
+const audioOut = gateAudioOut(createAudioOut(), (signal) => listener.readyForPlayback(signal));
 
 let brain: Brain | null = null;
 let config: { brain: BrainConfig; wakePhrase: string } | null = null;
@@ -77,10 +79,12 @@ export const assistant = {
     dispatch({ type: 'sent', text });
     withBrain((b) => b.sendText(text));
   },
-  /** Stops speech, movement and any request. */
+  /** Stops speech, movement, any request and the open capture. */
   cancel(): void {
     void body.stop();
     if (brain) withBrain((b) => b.cancel());
+    // The brain ignores captures until the next wake.
+    listener.discardCapture();
     dispatch({ type: 'state', state: 'idle' });
   },
   forget(): void {

@@ -61,10 +61,11 @@ export function face({ healthy, capturing, takingPhoto, state, expression }: Fac
   if (takingPhoto || state === 'looking') {
     return pair(eye(130, 130, '#ffffff', { ring: 22 }), 'none');
   }
-  if (state === 'speaking') return expressive('#c58bff', expression, 'pulse');
   if (state === 'moving') return pair(eye(120, 70, '#3ad5d5'), 'sway');
-  // A capture stays open while its first part is transcribed, so it goes before those states.
+  // A capture stays open while its first part is transcribed, and speech waits until the user has
+  // finished, so it goes before those states.
   if (capturing && healthy) return pair(eye(130, 170, '#4dffb0'), 'none');
+  if (state === 'speaking') return expressive('#c58bff', expression, 'pulse');
   if (state === 'transcribing') return pair(eye(110, 44, '#ffd166'), 'scan');
   if (state === 'thinking') return pair(eye(56, 56, '#ffd166'), 'scan');
   if (!healthy) return pair(eye(100, 18, '#d5533a'), 'none');

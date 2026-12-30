@@ -4,6 +4,7 @@ import type {
   HttpTool,
   LlmConfig,
   Provider,
+  Schema,
   SttConfig,
   TtsConfig,
 } from '../brain/types';
@@ -21,7 +22,17 @@ export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 
 export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 'set_expression'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
-export const DEFAULT_MAX_TOKENS = 4096;
+
+/**
+ * Some servers count `max_tokens` against a per-minute limit in advance. Anthropic counts thinking
+ * towards it.
+ */
+export const defaultMaxTokens = (schema: Schema) => (schema === 'anthropic' ? 4096 : 1024);
+
+/** For a change of provider: a default follows the schema, and a typed value is kept. */
+export function nextMaxTokens(current: number, from: Schema | undefined, to: Schema): number {
+  return from && current !== defaultMaxTokens(from) ? current : defaultMaxTokens(to);
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   brain: {
@@ -96,18 +107,18 @@ export function parseSettings(value: unknown): AppSettings {
 
   const rawLlm = object(brain.llm);
   let llm: LlmConfig | null = null;
-  const llmProvider = known(rawLlm.providerId);
+  const llmProvider = providers.find((p) => p.id === rawLlm.providerId);
   const llmModel = text(rawLlm.model);
   if (llmProvider && llmModel) {
     const { maxTokens } = rawLlm;
     const effort = EFFORTS.find((e) => e === rawLlm.effort);
     llm = {
-      providerId: llmProvider,
+      providerId: llmProvider.id,
       model: llmModel,
       maxTokens:
         typeof maxTokens === 'number' && Number.isInteger(maxTokens) && maxTokens > 0
           ? maxTokens
-          : DEFAULT_MAX_TOKENS,
+          : defaultMaxTokens(llmProvider.schema),
       ...(effort && { effort }),
     };
   }

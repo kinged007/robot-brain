@@ -1,5 +1,5 @@
 import type { BrainState } from '../../brain/types';
-import { face, FaceInput } from '../eyes';
+import { face, FaceInput } from '../face';
 
 const input: FaceInput = {
   healthy: true,
@@ -19,7 +19,7 @@ test('listening, thinking, speaking and idle all differ', () => {
   expect(new Set(faces).size).toBe(faces.length);
 });
 
-test.each<BrainState>(['idle', 'transcribing', 'thinking'])(
+test.each<BrainState>(['idle', 'transcribing', 'thinking', 'speaking'])(
   'an open capture shows listening while %s',
   (state) => {
     expect(face({ ...input, state, capturing: true })).toEqual(face({ ...input, capturing: true }));

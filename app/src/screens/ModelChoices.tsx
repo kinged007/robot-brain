@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { Text } from 'react-native';
 
 import { fetchModels } from '../assistant/listModels';
-import type { LlmConfig, Provider } from '../brain/types';
-import { DEFAULT_MAX_TOKENS, EFFORTS } from '../settings/model';
+import type { LlmConfig, Provider, Schema } from '../brain/types';
+import { defaultMaxTokens, EFFORTS, nextMaxTokens } from '../settings/model';
 import { ANTHROPIC_HINT, ANTHROPIC_MODEL } from '../settings/presets';
 import { getSettings, updateBrain, useSettings } from '../settings/store';
 import { Chips, Field, styles } from '../ui/components';
@@ -39,10 +39,17 @@ function ProviderChips({
 
 function LlmSection({ providers }: { providers: Provider[] }) {
   const [draft, setDraft] = useState(
-    () => getSettings().brain.llm ?? { providerId: NONE, model: '', maxTokens: DEFAULT_MAX_TOKENS },
+    () =>
+      getSettings().brain.llm ?? {
+        providerId: NONE,
+        model: '',
+        maxTokens: defaultMaxTokens('openai'),
+      },
   );
   const [maxTokens, setMaxTokens] = useState(String(draft.maxTokens));
   const provider = providers.find((p) => p.id === draft.providerId);
+  // Kept while no provider is selected, so that a typed token limit survives.
+  const [schema, setSchema] = useState<Schema | undefined>(provider?.schema);
 
   const change = (changes: Partial<LlmConfig>) => {
     const next = { ...draft, ...changes };
@@ -53,11 +60,18 @@ function LlmSection({ providers }: { providers: Provider[] }) {
 
   const select = (providerId: string) => {
     if (providerId === draft.providerId) return;
-    const anthropic = providers.find((p) => p.id === providerId)?.schema === 'anthropic';
+    const next = providers.find((p) => p.id === providerId)?.schema;
+    const anthropic = next === 'anthropic';
+    const tokens = next ? nextMaxTokens(draft.maxTokens, schema, next) : draft.maxTokens;
+    if (next) {
+      setSchema(next);
+      setMaxTokens(String(tokens));
+    }
     change({
       providerId,
       model: anthropic ? ANTHROPIC_MODEL : '',
       effort: anthropic ? 'low' : undefined,
+      maxTokens: tokens,
     });
   };
 
@@ -94,6 +108,9 @@ function LlmSection({ providers }: { providers: Provider[] }) {
               if (Number.isInteger(tokens) && tokens > 0) change({ maxTokens: tokens });
             }}
           />
+          <Text style={styles.detail}>
+            Lower helps with per-minute token limits, higher avoids cut off replies.
+          </Text>
         </>
       )}
     </>

@@ -1,6 +1,7 @@
 import {
   AppSettings,
   DEFAULT_SETTINGS,
+  nextMaxTokens,
   parseHeaders,
   parseSettings,
   providerUses,
@@ -69,6 +70,23 @@ test('a choice whose provider is missing is cleared', () => {
   const { brain } = parseSettings(value);
   expect([brain.llm, brain.stt, brain.tts]).toEqual([null, null, { kind: 'device' }]);
   expect(brain.personality).toBe('Be brief.');
+});
+
+test.each([undefined, 0, -1, 1.5, '900'])('a saved token limit of %p gives the default', (saved) => {
+  const value = stored();
+  value.brain.llm.maxTokens = saved;
+  expect(parseSettings(value).brain.llm?.maxTokens).toBe(1024);
+  value.brain.providers[0].schema = 'anthropic';
+  expect(parseSettings(value).brain.llm?.maxTokens).toBe(4096);
+});
+
+test('the default token limit follows the schema and a typed one is kept', () => {
+  expect(nextMaxTokens(1024, undefined, 'openai')).toBe(1024);
+  expect(nextMaxTokens(1024, undefined, 'anthropic')).toBe(4096);
+  expect(nextMaxTokens(1024, 'openai', 'anthropic')).toBe(4096);
+  expect(nextMaxTokens(4096, 'anthropic', 'openai')).toBe(1024);
+  expect(nextMaxTokens(2000, 'openai', 'anthropic')).toBe(2000);
+  expect(nextMaxTokens(4096, 'openai', 'openai')).toBe(4096);
 });
 
 test('deleting a provider reports and clears its uses', () => {

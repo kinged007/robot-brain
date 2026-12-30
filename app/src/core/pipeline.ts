@@ -44,6 +44,26 @@ export class Pipeline {
     this.enqueue(task);
   }
 
+  /**
+   * Resolves when a sound can be played without being recorded into a capture, or when `signal`
+   * aborts. Audio queued before the call is processed first.
+   */
+  readyForPlayback(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      let cancel = () => {};
+      const done = () => {
+        signal.removeEventListener('abort', done);
+        cancel();
+        resolve();
+      };
+      signal.addEventListener('abort', done);
+      this.run(async () => {
+        if (!signal.aborted) cancel = this.machine.whenQuiet(done);
+      });
+    });
+  }
+
   async idle(): Promise<void> {
     await this.draining;
   }
