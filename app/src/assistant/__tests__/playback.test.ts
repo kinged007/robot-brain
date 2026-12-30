@@ -1,5 +1,6 @@
 // The real listener, capture machine, wake events and assistant, with a fake microphone, keyword
-// spotter, speaker and brain.
+// spotter and speaker, and either a fake brain or the real brain with a fake server.
+import { config, json, openaiReply, stream } from '../../brain/testFakes';
 import type { BrainDeps } from '../../brain/types';
 
 const RATE = 16000;
@@ -21,9 +22,11 @@ const mockWorld = {
   turns: [] as string[],
   replies: [] as string[],
   captures: [] as string[],
+  errors: [] as string[],
   speaking: false,
   started: 0,
   spoken: 0,
+  realBrain: false,
 };
 
 jest.mock('expo-audio', () => ({
@@ -45,7 +48,9 @@ jest.mock('expo-file-system', () => ({
     }
   },
 }));
-jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+jest.mock('expo/fetch', () => ({
+  fetch: (url: string, init: RequestInit) => mockServer(url, init),
+}));
 jest.mock('../../../modules/recording-feedback', () => null);
 jest.mock('../../listener/feedback', () => ({
   prepareChime: async () => {},
@@ -98,6 +103,10 @@ jest.mock('../../device/audioOut', () => ({
 jest.mock('../../brain', () => ({
   createBrain: (deps: BrainDeps) => {
     mockWorld.deps = deps;
+    if (mockWorld.realBrain) {
+      const events = { ...deps.events, onError: (e: string) => mockWorld.errors.push(e) };
+      return jest.requireActual('../../brain').createBrain({ ...deps, events });
+    }
     let turn = new AbortController();
     let command = '';
     let cancelled = false;
@@ -120,18 +129,9 @@ jest.mock('../../brain', () => ({
       },
       async capture(_captureId: number, wav: Uint8Array) {
         if (cancelled) return;
-        const view = new DataView(wav.buffer);
-        let levels = new Set<number>();
-        for (let i = 44; i < wav.length; i += 2) {
-          const level = Math.round((view.getInt16(i, true) / 0x7fff) * 10) / 10;
-          // As the brain does, drop everything up to the last wake phrase.
-          if (level === 0.1) levels = new Set();
-          else levels.add(level);
-        }
-        const heard = mockWorld.words
-          .filter(([level]) => levels.has(level))
-          .map(([, word]) => word)
-          .join(' ');
+        // As the brain does, drop everything up to the last wake phrase.
+        const levels = mockLevels(wav);
+        const heard = mockSpoken(new Set(levels.slice(levels.lastIndexOf(PHRASE) + 1)));
         mockWorld.captures.push(heard);
         await sleep(500);
         if (!heard || heard === command) return;
@@ -150,6 +150,41 @@ jest.mock('../../brain', () => ({
   },
 }));
 
+/** The level of each sample of a WAV file, as `encodeWav` writes it. */
+function mockLevels(wav: Uint8Array): number[] {
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const levels: number[] = [];
+  for (let i = 44; i < 44 + view.getUint32(40, true); i += 2) {
+    levels.push(Math.round((view.getInt16(i, true) / 0x7fff) * 10) / 10);
+  }
+  return levels;
+}
+
+function mockSpoken(levels: Set<number>): string {
+  return mockWorld.words
+    .filter(([level]) => levels.has(level))
+    .map(([, word]) => word)
+    .join(' ');
+}
+
+/** Transcribes the levels in the uploaded WAV, and answers every command with the same sentence. */
+async function mockServer(url: string, init: RequestInit) {
+  const transcription = url.endsWith('/audio/transcriptions');
+  await new Promise((resolve) => setTimeout(resolve, transcription ? 500 : 700));
+  if (!transcription) {
+    mockWorld.turns.push(JSON.parse(init.body as string).messages.at(-1).content);
+    mockWorld.replies.push('Turned left.');
+    return stream([openaiReply('Turned left.')]);
+  }
+  const body = init.body as Uint8Array;
+  // The multipart header holds the word "data" too, so the file is found by its own first bytes.
+  const wav = body.findIndex((_, i) => String.fromCharCode(...body.subarray(i, i + 4)) === 'RIFF');
+  const levels = new Set(mockLevels(body.subarray(wav)));
+  const text = `${levels.has(PHRASE) ? 'Hey robot, ' : ''}${mockSpoken(levels)}`;
+  mockWorld.captures.push(text);
+  return json({ text });
+}
+
 type Script = (ms: number) => number;
 
 async function start() {
@@ -159,6 +194,7 @@ async function start() {
   const { listener } = require('../../listener/listener') as typeof import('../../listener/listener');
   const { assistant } = require('../assistant') as typeof import('../assistant');
   /* eslint-enable @typescript-eslint/no-require-imports */
+  if (mockWorld.realBrain) assistant.configure(config(), 'hey robot');
   const stream = { start: async () => {}, stop: () => {} };
   const detach = listener.attach(stream as never);
   listener.listen({ onWake: assistant.wake, onCapture: assistant.capture });
@@ -206,9 +242,11 @@ beforeEach(() => {
     turns: [],
     replies: [],
     captures: [],
+    errors: [],
     speaking: false,
     started: 0,
     spoken: 0,
+    realBrain: false,
   });
 });
 
@@ -225,6 +263,25 @@ test.each(cases)(
     expect(mockWorld.turns).toEqual(['turn']);
     expect(mockWorld.replies).toEqual(['turn']);
     expect(mockWorld.spoken).toBe(1);
+    expect(app.listener.getSnapshot().capturing).toBe(false);
+  },
+);
+
+test.each(cases)(
+  'with the real brain, a %i ms command detected after %i ms gives one turn and one reply',
+  async (commandMs, delay) => {
+    mockWorld.realBrain = true;
+    mockWorld.words = [
+      [COMMAND, 'turn left'],
+      [ECHO, 'Turned left.'],
+    ];
+    app = await start();
+    await app.run(12000, spoken(commandMs), [1100 + delay]);
+    expect(mockWorld.errors).toEqual([]);
+    expect(mockWorld.turns).toEqual(['turn left']);
+    expect(mockWorld.replies).toHaveLength(1);
+    expect(mockWorld.spoken).toBe(1);
+    expect(mockWorld.captures.join()).not.toContain('Turned');
     expect(app.listener.getSnapshot().capturing).toBe(false);
   },
 );
