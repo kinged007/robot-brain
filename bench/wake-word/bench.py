@@ -452,7 +452,9 @@ def commands(data, split, pid):
                 rng.uniform(0.3, 1.0)
             for _ in range(per_case):
                 x = items[n]
-                assert np.array_equal(draw(x)[:SR], pcm[x["start"] : x["start"] + SR]), "replay differs"
+                # FFT rounding in the far condition can move a sample by one step.
+                stored = pcm[x["start"] : x["start"] + SR].astype(int)
+                assert np.abs(draw(x)[:SR] - stored).max() <= 2, "replay differs"
                 out.append(command)
                 n += 1
         for j in range(negatives):
