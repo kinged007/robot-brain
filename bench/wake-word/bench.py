@@ -1,6 +1,7 @@
 """Stream the generated audio through sherpa-onnx keyword spotting and report the results.
 
   bench.py keywords   write the encoded keyword lines
+  bench.py app        repeat the app's own lead-in measurement with the settings it uses today
   bench.py phase      show how detection depends on the audio that precedes the phrase
   bench.py tune       sweep model, score, threshold, trailing blanks and paths on the tune set
   bench.py test       score the selected settings on the test set (speakers not used for tuning)
@@ -46,7 +47,10 @@ MODELS = {
     "zhen-c8-fp32": variant(ZHEN, "zhen", Z8, False),
     "zhen-c8-int8": variant(ZHEN, "zhen", Z8, True),
 }
+# The library's defaults.
 APP_DEFAULT = dict(score=1.5, threshold=0.25, blanks=2, paths=4, gate=False)
+# What the app runs today.
+APP_TODAY = dict(model="giga-int8", score=1.5, threshold=0.25, blanks=1, paths=4, gate=False)
 # Seconds of extra lead-in, spread over the clips. It covers two periods of the engine's silence reset.
 EXTRA_LEAD = 3.2
 # Chunks of audio replayed into the new stream when the gate restarts it.
@@ -225,7 +229,7 @@ def summarize(config, pid, sets):
         hits = [r for r in pos if r[0] == case]
         res[f"miss_{case}"], res[f"n_{case}"] = miss(hits), len(hits)
         delays = [r[2] for r in hits if r[2] is not None]
-        res[f"delay_{case}"] = [round(float(np.percentile(delays, q)), 2) for q in (50, 90, 99)] if delays else None
+        res[f"delay_{case}"] = [round(float(np.percentile(delays, q)), 2) for q in (50, 90, 95, 99)] if delays else None
         for cond in CONDITIONS:
             res[f"miss_{case}_{cond}"] = miss([r for r in hits if r[1] == cond])
     res["miss"] = round(float(np.mean([res[f"miss_{c}"] for c in CASES])), 1)
@@ -252,7 +256,7 @@ def settings(row):
 def line(r):
     return (f"{r['pid']:12} {r['model']:13} score={r['score']:<3} thr={r['threshold']:<4} blanks={r['blanks']} "
             f"paths={r['paths']} gate={int(r['gate'])} | miss alone {r['miss_alone']:5.1f} onebreath {r['miss_onebreath']:5.1f} "
-            f"pause {r['miss_pause']:5.1f} | delay1b p50/90/99 {r['delay_onebreath']} | "
+            f"pause {r['miss_pause']:5.1f} | delay1b p50/90/95/99 {r['delay_onebreath']} | "
             f"fa/h {r['fa']:5.1f} near% {r['near']:5.1f}")
 
 
@@ -288,6 +292,28 @@ def stage_phase(data):
     (HERE / "results" / "phase.txt").write_text("\n".join(out) + "\n")
 
 
+def stage_app(data):
+    """The 48 clean "hey robot" tune clips at 8 lead-ins, with the settings the app runs today."""
+    pcm, items = load(data, "tune-hey_robot-pos")
+    items = [x for x in items if x["condition"] == "clean"][:48]
+    rng = np.random.default_rng(0)
+    out = []
+    for gate in (False, True):
+        kws = spotter(data, APP_TODAY, "hey_robot")
+        hits = []
+        for k in range(8):
+            lead = 1.5 + 0.2 * k
+            extra = int(round((lead - 1.5) * SR))
+            clips = [np.concatenate([(rng.standard_normal(extra) * 7).astype(np.int16),
+                                     pcm[x["start"] : x["start"] + x["len"]]]) for x in items]
+            found = stream(kws, clips, [(lead, x["end"] + extra / SR + 1.5) for x in items], gate)
+            hits.append(sum(map(bool, found)))
+        out.append(f"gate={int(gate)}: detected {sum(hits)}/{8 * len(items)}, per lead-in {hits}")
+        print(out[-1], flush=True)
+    (HERE / "results").mkdir(exist_ok=True)
+    (HERE / "results" / "app.txt").write_text("\n".join(out) + "\n")
+
+
 def stage_tune(data):
     """A short list, narrowed per phrase: model and gate, then sensitivity, then one change at a time."""
     rows = []
@@ -312,19 +338,23 @@ def stage_test(data):
     named = {}
     for pid in PHRASES:
         rows = [r for r in tune if r["pid"] == pid]
-        best = settings(select(rows))
-        other = [r for r in rows if MODELS[r["model"]]["family"] != MODELS[best["model"]]["family"]]
+        gated = [r for r in rows if r["gate"]]
+        best = settings(select(gated))
+        other = [r for r in gated if MODELS[r["model"]]["family"] != MODELS[best["model"]]["family"]]
         named[pid] = {"recommended": best,
-                      "app defaults": dict(APP_DEFAULT, model=best["model"]),
-                      "same, gate flipped": dict(best, gate=not best["gate"]),
+                      "same, gate off": dict(best, gate=False),
                       "same, blanks 0": dict(best, blanks=0),
                       "same, blanks 1": dict(best, blanks=1),
                       "same, blanks 2": dict(best, blanks=2),
                       "same, blanks 4": dict(best, blanks=4),
                       "same, int8": dict(best, model=best["model"].replace("fp32", "int8")),
-                      "other family, tuned": settings(select(other))}
+                      "other family, tuned": settings(select(other)),
+                      "app today": APP_TODAY,
+                      "app today, gate on": dict(APP_TODAY, gate=True)}
     names = list(named[next(iter(PHRASES))])
-    entries = [(name, pid, named[pid][name], TEST if named[pid][name] == named[pid]["recommended"] else COMPARE)
+    # int8 is what the app ships, so it is scored on the same clips as the recommendation.
+    entries = [(name, pid, named[pid][name],
+                TEST if name == "same, int8" or named[pid][name] == named[pid]["recommended"] else COMPARE)
                for name in names for pid in PHRASES]
     results = []
     for name in names:
@@ -353,8 +383,8 @@ def stage_cost(data):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=["keywords", "phase", "tune", "test", "cost"])
+    parser.add_argument("stage", choices=["keywords", "app", "phase", "tune", "test", "cost"])
     parser.add_argument("--data", type=Path, default=HERE / "data")
     args = parser.parse_args()
-    {"keywords": write_keywords, "phase": stage_phase, "tune": stage_tune, "test": stage_test, "cost": stage_cost}[args.stage](
+    {"keywords": write_keywords, "app": stage_app, "phase": stage_phase, "tune": stage_tune, "test": stage_test, "cost": stage_cost}[args.stage](
         args.data.resolve())
