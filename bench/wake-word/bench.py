@@ -1,0 +1,350 @@
+"""Stream the generated audio through sherpa-onnx keyword spotting and report the results.
+
+  bench.py keywords   write the encoded keyword lines
+  bench.py phase      show how detection depends on the audio that precedes the phrase
+  bench.py tune       sweep model, score, threshold, trailing blanks and paths on the tune set
+  bench.py test       score the selected settings on the test set (speakers not used for tuning)
+  bench.py cost       compute time per second of audio; run it on an idle machine
+"""
+
+import argparse
+import json
+import multiprocessing as mp
+import time
+from pathlib import Path
+
+import numpy as np
+import sherpa_onnx
+from sherpa_onnx import text2token
+
+from generate import CASES, CONDITIONS, PHRASES, SR
+
+HERE = Path(__file__).parent
+GIGA = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+ZHEN = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
+CHUNK = SR // 10
+# Streams decoded together. Detections are the same as with one stream, at under half the compute.
+BATCH = 16
+# Processes, one inference thread each.
+WORKERS = 4
+# False wakes per hour of speech that a selected setting may not exceed on the tune set.
+FA_BUDGET = 10.0
+
+
+def variant(directory, family, stem, int8):
+    files = {k: f"{k}-{stem}{'.int8' if int8 and k != 'decoder' else ''}.onnx" for k in ("encoder", "decoder", "joiner")}
+    return dict(dir=directory, family=family, **files)
+
+
+G, Z16, Z8 = "epoch-12-avg-2-chunk-16-left-64", "epoch-13-avg-2-chunk-16-left-64", "epoch-13-avg-2-chunk-8-left-64"
+MODELS = {
+    "giga-fp32": variant(GIGA, "giga", G, False),
+    "giga-int8": variant(GIGA, "giga", G, True),
+    "zhen-c16-fp32": variant(ZHEN, "zhen", Z16, False),
+    "zhen-c16-int8": variant(ZHEN, "zhen", Z16, True),
+    "zhen-c8-fp32": variant(ZHEN, "zhen", Z8, False),
+    "zhen-c8-int8": variant(ZHEN, "zhen", Z8, True),
+}
+SWEPT = ["giga-fp32", "zhen-c16-fp32", "zhen-c8-fp32"]
+# (score, threshold), from the app default to very sensitive.
+LADDER = [(1.5, 0.25), (2.0, 0.1), (3.0, 0.05), (5.0, 0.1), (5.0, 0.02)]
+APP_DEFAULT = dict(score=1.5, threshold=0.25, blanks=2, paths=4, gate=False)
+# Seconds of extra lead-in, spread over the clips. It covers two periods of the engine's silence reset.
+EXTRA_LEAD = 3.2
+# Chunks of audio replayed into the new stream when the gate restarts it.
+PREROLL = 3
+# Seconds of audio per negative set (0: all). "pos" and "near" are 1 for half the clips, 0 for all.
+TUNE = {"pos": 1, "near": 1, "speech": 600, "speechnoisy": 300}
+# The recommended setting hears all test negatives; comparison settings hear 20 minutes of them.
+TEST = {"pos": 0, "near": 0, "speech": 3600, "speechnoisy": 1800}
+COMPARE = {"pos": 1, "near": 1, "speech": 600, "speechnoisy": 300}
+
+
+def model_dir(data, name):
+    return data / "x" / MODELS[name]["dir"] / MODELS[name]["dir"]
+
+
+def keyword_file(pid, family):
+    return HERE / "keywords" / f"{pid}.{family}.txt"
+
+
+def write_keywords(data):
+    (HERE / "keywords").mkdir(exist_ok=True)
+    for pid, (phrase, _) in PHRASES.items():
+        text = [phrase.upper()]
+        giga, zhen = model_dir(data, "giga-fp32"), model_dir(data, "zhen-c16-fp32")
+        for family, tokens in (
+            ("giga", text2token(text, str(giga / "tokens.txt"), "bpe", str(giga / "bpe.model"))),
+            ("zhen", text2token(text, str(zhen / "tokens.txt"), "phone+ppinyin", lexicon=str(zhen / "en.phone"))),
+        ):
+            keyword_file(pid, family).write_text(f"{' '.join(tokens[0])} @{pid.upper()}\n")
+
+
+def spotter(data, config, pid, threads=1):
+    m, d = MODELS[config["model"]], model_dir(data, config["model"])
+    return sherpa_onnx.KeywordSpotter(
+        tokens=str(d / "tokens.txt"), encoder=str(d / m["encoder"]), decoder=str(d / m["decoder"]),
+        joiner=str(d / m["joiner"]), keywords_file=str(keyword_file(pid, m["family"])), num_threads=threads,
+        max_active_paths=config["paths"], keywords_score=config["score"],
+        keywords_threshold=config["threshold"], num_trailing_blanks=config["blanks"])
+
+
+def rises(samples):
+    """Offsets where the level rises 6 dB above the recent floor after 0.5 s without such a rise."""
+    frames = samples[: len(samples) // CHUNK * CHUNK].reshape(-1, CHUNK).astype(np.float32)
+    level = np.sqrt((frames**2).mean(1))
+    out, last = set(), -10
+    for k in range(len(level)):
+        if level[k] > 2 * level[max(0, k - 30) : k + 1].min() + 3:
+            if k - last > 5:
+                out.add(k * CHUNK)
+            last = k
+    return out
+
+
+def stream(kws, clips, windows=None, gate=False):
+    """Feed each clip in 100 ms chunks and return the audio times of its detections.
+
+    With windows (seconds), a clip stops at its first detection inside its window.
+    With gate, the stream is replaced at every level rise and hears the last PREROLL chunks again.
+    """
+    restarts = [rises(c) if gate else set() for c in clips]
+    streams = [kws.create_stream() for _ in clips]
+    found = [[] for _ in clips]
+    live = set(range(len(clips)))
+    i = 0
+    while live:
+        for n in live:
+            if i in restarts[n]:
+                streams[n] = kws.create_stream()
+                for j in range(max(0, i - PREROLL * CHUNK), i, CHUNK):
+                    streams[n].accept_waveform(SR, clips[n][j : j + CHUNK].astype(np.float32) / 32768)
+            streams[n].accept_waveform(SR, clips[n][i : i + CHUNK].astype(np.float32) / 32768)
+        while ready := [n for n in live if kws.is_ready(streams[n])]:
+            kws.keyword_spotter.decode_streams([streams[n] for n in ready])
+            for n in ready:
+                if kws.get_result(streams[n]):
+                    t = min(i + CHUNK, len(clips[n])) / SR
+                    if windows is None:
+                        found[n].append(t)
+                    elif windows[n][0] <= t <= windows[n][1]:
+                        found[n].append(t)
+                        live.discard(n)
+                    kws.reset_stream(streams[n])
+        i += CHUNK
+        live = {n for n in live if i < len(clips[n]) and not (windows and i / SR > windows[n][1])}
+    return found
+
+
+def load(data, name):
+    path = data / "audio" / name
+    return np.memmap(f"{path}.pcm", np.int16, "r"), json.loads(Path(f"{path}.json").read_text())
+
+
+def clip(pcm, item, n):
+    """A clip with its own noise-only lead-in repeated in front, so the phrase meets every reset phase."""
+    x = np.asarray(pcm[item["start"] : item["start"] + item["len"]])
+    extra = int((n * 0.618034 % 1) * EXTRA_LEAD * SR)
+    lead = x[: int(1.4 * SR)]
+    return np.concatenate([np.resize(lead, extra), x]), extra / SR
+
+
+def run_job(job):
+    data, config, pid, split, kind, limit = job
+    kws = spotter(data, config, pid)
+    name = f"{split}-{kind}" if kind.startswith("speech") else f"{split}-{pid}-{kind}"
+    pcm, items = load(data, name)
+    if kind.startswith("speech"):
+        # BATCH long streams, so the set is heard as continuous audio.
+        samples = pcm[: limit * SR or len(pcm)]
+        out = [sum(map(len, stream(kws, np.array_split(samples, BATCH), gate=config["gate"])))]
+        seconds = len(samples) / SR
+    else:
+        if limit:
+            # Half the clips of each speaker, still covering every case and noise condition.
+            items = [x for n, x in enumerate(items) if (n + n // 6 if kind == "near" else n % 4 + n // 24) % 2 == 0]
+        order = sorted(range(len(items)), key=lambda n: items[n]["len"])
+        out, seconds = [None] * len(items), sum(x["len"] for x in items) / SR
+        for b in range(0, len(order), BATCH):
+            group = order[b : b + BATCH]
+            clips, extras = zip(*(clip(pcm, items[n], n) for n in group))
+            windows = [(1.5 + e, items[n]["end"] + e + 1.5) for n, e in zip(group, extras)] if kind == "pos" else None
+            for n, e, found in zip(group, extras, stream(kws, clips, windows, config["gate"])):
+                if kind == "pos":
+                    x = items[n]
+                    out[n] = [x["case"], x["condition"], found[0] - e - x["end"] if found else None, x["speed"],
+                              x["speaker"].split(":")[0]]
+                else:
+                    out[n] = len(found)
+    return dict(config=config, pid=pid, split=split, kind=kind, limit=limit, out=out, seconds=seconds)
+
+
+def key(row):
+    return json.dumps([row["config"], row["pid"], row["split"], row["kind"], row["limit"]], sort_keys=True)
+
+
+def run(data, plan):
+    """Run every job not yet in results/jobs.jsonl and summarize each (config, phrase, split, sets) of plan."""
+    path = data / "results" / "jobs.jsonl"
+    path.parent.mkdir(exist_ok=True)
+    rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    by = {key(r): r for r in rows}
+    jobs = {}
+    for config, pid, split, kinds in plan:
+        for kind, limit in kinds.items():
+            k = key(dict(config=config, pid=pid, split=split, kind=kind, limit=limit))
+            if k not in by:
+                jobs[k] = (data, config, pid, split, kind, limit)
+    print(len(jobs), "jobs", flush=True)
+    began = time.time()
+    with mp.Pool(WORKERS) as pool, path.open("a") as f:
+        for i, row in enumerate(pool.imap_unordered(run_job, jobs.values())):
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            by[key(row)] = row
+            if i % 10 == 9:
+                print(f"  {i + 1}/{len(jobs)} after {time.time() - began:.0f} s", flush=True)
+    return [summarize(c, p, {k: by[key(dict(config=c, pid=p, split=s, kind=k, limit=l))] for k, l in kinds.items()})
+            for c, p, s, kinds in plan]
+
+
+def miss(rows):
+    return round(float(100 * np.mean([r[2] is None for r in rows])), 1) if rows else None
+
+
+def summarize(config, pid, sets):
+    pos = sets["pos"]["out"]
+    res = dict(config, pid=pid)
+    for case in CASES:
+        hits = [r for r in pos if r[0] == case]
+        res[f"miss_{case}"], res[f"n_{case}"] = miss(hits), len(hits)
+        delays = [r[2] for r in hits if r[2] is not None]
+        res[f"delay_{case}"] = [round(float(np.percentile(delays, q)), 2) for q in (50, 90, 99)] if delays else None
+        for cond in CONDITIONS:
+            res[f"miss_{case}_{cond}"] = miss([r for r in hits if r[1] == cond])
+    res["miss"] = round(float(np.mean([res[f"miss_{c}"] for c in CASES])), 1)
+    res["miss_speed"] = {s: miss([r for r in pos if r[3] == s]) for s in sorted({r[3] for r in pos})}
+    res["miss_voice"] = {v: miss([r for r in pos if r[4] == v]) for v in sorted({r[4] for r in pos})}
+    speech = [sets[k] for k in ("speech", "speechnoisy")]
+    for k in ("speech", "speechnoisy"):
+        res[f"count_{k}"], res[f"hours_{k}"] = sets[k]["out"][0], sets[k]["seconds"] / 3600
+    res["fa"] = round(sum(r["out"][0] for r in speech) / (sum(r["seconds"] for r in speech) / 3600), 1)
+    res["near"] = round(float(100 * np.mean([n > 0 for n in sets["near"]["out"]])), 1)
+    return res
+
+
+def select(results):
+    """Lowest miss rate within the false wake budget; ties go to fewer false wakes."""
+    ok = [r for r in results if r["fa"] <= FA_BUDGET] or [min(results, key=lambda r: r["fa"])]
+    return min(ok, key=lambda r: (r["miss"], r["fa"]))
+
+
+def settings(row):
+    return {k: row[k] for k in ("model", "score", "threshold", "blanks", "paths", "gate")}
+
+
+def line(r):
+    return (f"{r['pid']:12} {r['model']:13} score={r['score']:<3} thr={r['threshold']:<4} blanks={r['blanks']} "
+            f"paths={r['paths']} gate={int(r['gate'])} | miss alone {r['miss_alone']:5.1f} onebreath {r['miss_onebreath']:5.1f} "
+            f"pause {r['miss_pause']:5.1f} | delay1b p50/90/99 {r['delay_onebreath']} | "
+            f"fa/h {r['fa']:5.1f} near% {r['near']:5.1f}")
+
+
+def save(name, results):
+    out = HERE / "results"
+    out.mkdir(exist_ok=True)
+    (out / f"{name}.json").write_text("[\n" + ",\n".join(json.dumps(r) for r in results) + "\n]\n")
+    text = "".join(f"{r.get('name', ''):22} {line(r)}\n" for r in results)
+    (out / f"{name}.txt").write_text(text)
+    print(text)
+
+
+def stage_phase(data):
+    """Clean tune clips of one phrase, with the lead-in set to an exact length."""
+    pcm, items = load(data, "tune-hey_robot-pos")
+    items = [x for x in items if x["condition"] == "clean"][:48]
+    rng = np.random.default_rng(0)
+    out = []
+    for model in ("giga-fp32", "zhen-c16-fp32"):
+        kws = spotter(data, dict(model=model, score=2.0, threshold=0.1, blanks=1, paths=4), "hey_robot")
+        for lead in (0.1, 0.5, 0.9, 1.3, 1.4, 1.5, 1.6, 1.7, 2.1, 2.5, 3.0):
+            extra = int((lead - 1.5) * SR)
+            clips = []
+            for x in items:
+                audio = pcm[x["start"] : x["start"] + x["len"]]
+                quiet = (rng.standard_normal(max(extra, 0)) * 7).astype(np.int16)
+                clips.append(np.concatenate([quiet, audio[max(-extra, 0) :]]))
+            found = stream(kws, clips, [(lead, x["end"] + extra / SR + 1.5) for x in items])
+            out.append(f"{model:14} lead-in {lead:.1f} s: detected {sum(map(bool, found))}/{len(items)}")
+            print(out[-1], flush=True)
+    (HERE / "results").mkdir(exist_ok=True)
+    (HERE / "results" / "phase.txt").write_text("\n".join(out) + "\n")
+
+
+def plan_for(configs, sets):
+    return [(c, p, "tune", sets) for c in configs for p in PHRASES]
+
+
+def stage_tune(data):
+    ladder = [(2.0, 0.1), (3.0, 0.05), (5.0, 0.1)]
+    base = dict(blanks=1, paths=4, gate=False)
+    main = [dict(base, model=m, score=s, threshold=t, gate=g) for s, t in ladder
+            for m in ("giga-fp32", "zhen-c16-fp32") for g in (True, False)]
+    main += [dict(APP_DEFAULT, model=m) for m in ("giga-fp32", "zhen-c16-fp32")]
+    extra = [dict(base, model=m, score=3.0, threshold=0.05, gate=True)
+             for m in MODELS if m not in ("giga-fp32", "zhen-c16-fp32")]
+    results = run(data, plan_for(main + extra, TUNE))
+    plan = []
+    for pid in PHRASES:
+        best = settings(select([r for r in results if r["pid"] == pid]))
+        for change in (dict(blanks=0), dict(blanks=2), dict(blanks=4), dict(paths=8)):
+            plan.append((dict(best, **change), pid, "tune", TUNE))
+    save("tune", results + run(data, plan))
+
+
+def stage_test(data):
+    tune = json.loads((HERE / "results" / "tune.json").read_text())
+    named = {}
+    for pid in PHRASES:
+        rows = [r for r in tune if r["pid"] == pid]
+        best = settings(select(rows))
+        other = [r for r in rows if MODELS[r["model"]]["family"] != MODELS[best["model"]]["family"]]
+        named[pid] = {"recommended": best,
+                      "app defaults": dict(APP_DEFAULT, model=best["model"]),
+                      "same, gate flipped": dict(best, gate=not best["gate"]),
+                      "same, blanks 0": dict(best, blanks=0),
+                      "same, blanks 2": dict(best, blanks=2),
+                      "other family, tuned": settings(select(other))}
+    names = list(named[next(iter(PHRASES))])
+    plan = [(named[pid][name], pid, "test", TEST if name == "recommended" else COMPARE)
+            for name in names for pid in PHRASES]
+    rows = run(data, plan)
+    labels = [name for name in names for _ in PHRASES]
+    save("test", sorted((dict(r, name=n) for r, n in zip(rows, labels)), key=lambda r: r["pid"]))
+
+
+def stage_cost(data):
+    """One process, one stream, five minutes of speech."""
+    samples = load(data, "test-speech")[0][: 300 * SR]
+    out = []
+    for model in MODELS:
+        for threads in (1, 2):
+            kws = spotter(data, dict(APP_DEFAULT, model=model), "hey_robot", threads)
+            load1 = Path("/proc/loadavg").read_text().split()[0]
+            wall, cpu = time.perf_counter(), time.process_time()
+            stream(kws, [samples])
+            seconds = len(samples) / SR
+            out.append(f"{model:14} threads={threads} wall {(time.perf_counter() - wall) / seconds:.4f} "
+                       f"cpu {(time.process_time() - cpu) / seconds:.4f} s per s of audio, load before {load1}")
+            print(out[-1], flush=True)
+    (HERE / "results").mkdir(exist_ok=True)
+    (HERE / "results" / "cost.txt").write_text("\n".join(out) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("stage", choices=["keywords", "phase", "tune", "test", "cost"])
+    parser.add_argument("--data", type=Path, default=HERE / "data")
+    args = parser.parse_args()
+    {"keywords": write_keywords, "phase": stage_phase, "tune": stage_tune, "test": stage_test, "cost": stage_cost}[args.stage](
+        args.data.resolve())
