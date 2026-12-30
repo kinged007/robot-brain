@@ -5,7 +5,8 @@
   bench.py phase      show how detection depends on the audio that precedes the phrase
   bench.py tune       sweep model, score, threshold, trailing blanks and paths on the tune set
   bench.py test       score the selected settings on the test set (speakers not used for tuning)
-  bench.py cost       compute time per second of audio; run it on an idle machine
+  bench.py paths      after test: check 4, 8 and 16 active paths and add the test rows they need
+  bench.py cost       CPU time per second of audio, relative to what the app runs today
 """
 
 import argparse
@@ -393,28 +394,60 @@ def stage_test(data):
         save("test", sorted(results, key=lambda r: r["pid"]))
 
 
+def stage_paths(data):
+    """4, 8 and 16 active paths for each recommendation. The choice is made on the tune set."""
+    results = json.loads((HERE / "results" / "test.json").read_text())
+    recommended = {r["pid"]: settings(r) for r in results if r["name"] == "recommended"}
+    variants = [dict(recommended[p], paths=n) for n in (4, 8, 16) for p in PHRASES]
+    tune = run(data, [(c, p, "tune", EXTEND) for c, p in zip(variants, list(PHRASES) * 3)])
+    save("paths", tune)
+    plan = []
+    for pid, config in recommended.items():
+        chosen = settings(select([r for r in tune if r["pid"] == pid]))
+        for n in (4, 8):
+            if n != config["paths"]:
+                plan.append((f"same, paths {n}", pid, dict(config, paths=n), COMPARE))
+        if chosen["paths"] == 16 and config["paths"] != 16:
+            plan.append(("paths 16", pid, chosen, TEST))
+            plan.append(("paths 16, int8", pid, dict(chosen, model=chosen["model"].replace("fp32", "int8")), TEST))
+    # The app already ships the gigaspeech model as int8.
+    config = dict(recommended["hey_computer"], model="giga-int8")
+    plan.append(("giga int8", "hey_computer", config, TEST))
+    rows = run(data, [(c, p, "test", sets) for _, p, c, sets in plan])
+    results += [dict(r, name=name) for r, (name, *_) in zip(rows, plan)]
+    save("test", sorted(results, key=lambda r: r["pid"]))
+
+
 def stage_cost(data):
-    """One process, one stream, five minutes of speech."""
-    samples = load(data, "test-speech")[0][: 300 * SR]
-    out = []
-    for model in MODELS:
-        for threads in (1, 2):
-            kws = spotter(data, dict(APP_DEFAULT, model=model), "hey_robot", threads)
-            load1 = Path("/proc/loadavg").read_text().split()[0]
-            wall, cpu = time.perf_counter(), time.process_time()
-            stream(kws, [samples])
-            seconds = len(samples) / SR
-            out.append(f"{model:14} threads={threads} wall {(time.perf_counter() - wall) / seconds:.4f} "
-                       f"cpu {(time.process_time() - cpu) / seconds:.4f} s per s of audio, load before {load1}")
-            print(out[-1], flush=True)
-    (HERE / "results").mkdir(exist_ok=True)
+    """CPU seconds per second of audio, one process and one thread, including the gate's restarts."""
+    speech, noisy = load(data, "test-speech")[0], load(data, "test-speechnoisy")[0]
+    samples = np.concatenate([speech[: 60 * SR], noisy[: 60 * SR]])
+    results = json.loads((HERE / "results" / "test.json").read_text())
+    models = sorted({r["model"].split("-fp32")[0].split("-int8")[0] for r in results if r["name"] == "recommended"})
+    configs = [APP_TODAY] + [dict(APP_TODAY, model=f"{m}-{kind}", paths=n, gate=True)
+                             for m in models for kind in ("int8", "fp32") for n in (4, 8, 16)]
+    spotters = [spotter(data, c, "hey_robot") for c in configs]
+    cpu, loads = [[] for _ in configs], []
+    # Rounds interleave the configurations, so a change in machine load affects all of them.
+    for _ in range(3):
+        for n, (config, kws) in enumerate(zip(configs, spotters)):
+            loads.append(float(Path("/proc/loadavg").read_text().split()[0]))
+            began = time.process_time()
+            stream(kws, [samples], gate=config["gate"])
+            cpu[n].append((time.process_time() - began) / (len(samples) / SR))
+    ratios = [np.median(np.array(x) / np.array(cpu[0])) for x in cpu]
+    out = [f"one-minute load {min(loads):.0f} to {max(loads):.0f}"]
+    for c, x, ratio in zip(configs, cpu, ratios):
+        out.append(f"{c['model']:14} paths={c['paths']:<2} gate={int(c['gate'])} cpu {np.median(x):.4f} "
+                   f"s per s of audio, {ratio:.2f} x app today")
     (HERE / "results" / "cost.txt").write_text("\n".join(out) + "\n")
+    print("\n".join(out))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", choices=["keywords", "app", "phase", "tune", "test", "cost"])
+    parser.add_argument("stage", choices=["keywords", "app", "phase", "tune", "test", "paths", "cost"])
     parser.add_argument("--data", type=Path, default=HERE / "data")
     args = parser.parse_args()
-    {"keywords": write_keywords, "app": stage_app, "phase": stage_phase, "tune": stage_tune, "test": stage_test, "cost": stage_cost}[args.stage](
+    {"keywords": write_keywords, "app": stage_app, "phase": stage_phase, "tune": stage_tune, "test": stage_test, "paths": stage_paths, "cost": stage_cost}[args.stage](
         args.data.resolve())
