@@ -1,5 +1,6 @@
-import { resample } from './audio';
+import { concat, resample } from './audio';
 import type { CaptureMachine } from './captureMachine';
+import { KeywordGate } from './keywordGate';
 
 export const VAD_SAMPLE_RATE = 16000;
 
@@ -10,6 +11,8 @@ export type Recognizer = {
    */
   spot: (samples: Float32Array, sampleRate: number) => Promise<string | null>;
   isSpeech: (samples: Float32Array) => Promise<boolean>;
+  /** Starts a new keyword stream. The voice detector keeps its state. */
+  restartSpotter: () => Promise<void>;
   reset: () => Promise<void>;
 };
 
@@ -21,6 +24,7 @@ export class Pipeline {
   private draining: Promise<void> | null = null;
   private sampleRate = 0;
   private queuedSeconds = 0;
+  private gate = new KeywordGate();
 
   constructor(
     private machine: CaptureMachine,
@@ -96,6 +100,7 @@ export class Pipeline {
 
   private async reset(): Promise<void> {
     this.machine.interrupt();
+    this.gate = new KeywordGate();
     await this.recognizer.reset();
   }
 
@@ -107,8 +112,10 @@ export class Pipeline {
     this.sampleRate = sampleRate;
 
     this.machine.audio(samples, sampleRate);
+    const before = this.gate.add(samples, sampleRate);
+    const heard = before ? await this.restartSpotter(before, samples) : samples;
     // A failed native call must not stop the capture from reaching its end.
-    let keyword = await this.spot(samples, sampleRate);
+    let keyword = await this.spot(heard, sampleRate);
     if (keyword) this.machine.wake(keyword);
     const speech = await this.recognizer
       .isSpeech(resample(samples, sampleRate, VAD_SAMPLE_RATE))
@@ -118,6 +125,17 @@ export class Pipeline {
     while (keyword) {
       keyword = await this.spot(new Float32Array(0), sampleRate);
       if (keyword) this.machine.wake(keyword);
+    }
+  }
+
+  /** Returns the audio for the spotter: a new stream also hears what came before the chunk. */
+  private async restartSpotter(before: Float32Array, samples: Float32Array): Promise<Float32Array> {
+    try {
+      await this.recognizer.restartSpotter();
+      return concat([before, samples]);
+    } catch (error) {
+      this.onError(error);
+      return samples;
     }
   }
 
