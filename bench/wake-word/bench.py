@@ -57,9 +57,14 @@ EXTRA_LEAD = 3.2
 PREROLL = 3
 # Per set: seconds of speech, or for "pos" and "near" the share of clips (0: all, 2: half, 4: quarter).
 TUNE = {"pos": 4, "near": 4, "speech": 600, "speechnoisy": 300}
-# The recommended setting hears every held-out clip and 1.5 h of speech.
-TEST = {"pos": 0, "near": 0, "speech": 3600, "speechnoisy": 1800}
-COMPARE = {"pos": 2, "near": 2, "speech": 600, "speechnoisy": 300}
+# The sensitivity extension needs at least 1 h of speech to tell false wake rates apart.
+EXTEND = {"pos": 2, "near": 4, "speech": 3600, "speechnoisy": 900}
+EXTENSION = [(5.0, 0.02), (5.0, 0.01), (8.0, 0.02), (8.0, 0.01)]
+# Every test row hears every held-out clip. The recommendation and its int8 form also hear all test speech.
+TEST = {"pos": 0, "near": 0, "speech": 0, "speechnoisy": 0}
+COMPARE = {"pos": 0, "near": 0, "speech": 1800, "speechnoisy": 900}
+# Conditions that stand for normal use. The miss target applies to them.
+NORMAL = ["clean", "babble10", "motor10"]
 
 
 def model_dir(data, name):
@@ -231,7 +236,9 @@ def summarize(config, pid, sets):
         delays = [r[2] for r in hits if r[2] is not None]
         res[f"delay_{case}"] = [round(float(np.percentile(delays, q)), 2) for q in (50, 90, 95, 99)] if delays else None
         for cond in CONDITIONS:
-            res[f"miss_{case}_{cond}"] = miss([r for r in hits if r[1] == cond])
+            sel = [r for r in hits if r[1] == cond]
+            res[f"miss_{case}_{cond}"], res[f"n_{case}_{cond}"] = miss(sel), len(sel)
+    res["miss_normal"] = miss([r for r in pos if r[0] != "pause" and r[1] in NORMAL])
     res["miss"] = round(float(np.mean([res[f"miss_{c}"] for c in CASES])), 1)
     res["miss_speed"] = {s: miss([r for r in pos if r[3] == s]) for s in sorted({r[3] for r in pos})}
     res["miss_voice"] = {v: miss([r for r in pos if r[4] == v]) for v in sorted({r[4] for r in pos})}
@@ -244,9 +251,9 @@ def summarize(config, pid, sets):
 
 
 def select(results):
-    """Lowest miss rate within the false wake budget; ties go to fewer false wakes."""
+    """Lowest miss rate in normal use within the false wake budget; ties go to the overall miss rate."""
     ok = [r for r in results if r["fa"] <= FA_BUDGET] or [min(results, key=lambda r: r["fa"])]
-    return min(ok, key=lambda r: (r["miss"], r["fa"]))
+    return min(ok, key=lambda r: (r["miss_normal"], r["miss"], r["fa"]))
 
 
 def settings(row):
@@ -333,25 +340,48 @@ def stage_tune(data):
     add([(dict(best(p), **change), p) for change in (dict(blanks=0), dict(blanks=2), dict(paths=8)) for p in PHRASES])
 
 
+def extend(data, tune):
+    """Make the best gated setting of each phrase more sensitive until false wakes or misses stop it."""
+    start = {p: settings(select([r for r in tune if r["pid"] == p and r["gate"]])) for p in PHRASES}
+    found = {p: [] for p in PHRASES}
+    live = list(PHRASES)
+    for step in [None, *EXTENSION]:
+        configs = [dict(start[p], **({} if step is None else dict(score=step[0], threshold=step[1]))) for p in live]
+        new = run(data, [(c, p, "tune", EXTEND) for c, p in zip(configs, live)])
+        for p, row in zip(list(live), new):
+            if found[p] and (row["fa"] > FA_BUDGET or row["miss"] >= min(r["miss"] for r in found[p])):
+                live.remove(p)
+            found[p].append(row)
+        save("sense", [r for rows in found.values() for r in rows])
+        if not live:
+            break
+    return found
+
+
 def stage_test(data):
+    # Cached jobs make this quick; it also adds summary fields that an older tune.json lacks.
+    stage_tune(data)
     tune = json.loads((HERE / "results" / "tune.json").read_text())
+    extended = extend(data, tune)
     named = {}
     for pid in PHRASES:
         rows = [r for r in tune if r["pid"] == pid]
         gated = [r for r in rows if r["gate"]]
-        best = settings(select(gated))
+        best = settings(select(extended[pid]))
         other = [r for r in gated if MODELS[r["model"]]["family"] != MODELS[best["model"]]["family"]]
         named[pid] = {"recommended": best,
                       "same, gate off": dict(best, gate=False),
                       "same, blanks 0": dict(best, blanks=0),
                       "same, blanks 1": dict(best, blanks=1),
                       "same, blanks 2": dict(best, blanks=2),
-                      "same, blanks 4": dict(best, blanks=4),
                       "same, int8": dict(best, model=best["model"].replace("fp32", "int8")),
                       "other family, tuned": settings(select(other)),
                       "app today": APP_TODAY,
                       "app today, gate on": dict(APP_TODAY, gate=True)}
     names = list(named[next(iter(PHRASES))])
+    # The rows the recommendation needs run first.
+    for at, name in enumerate(["same, int8", "app today", "app today, gate on", "same, blanks 0"], 1):
+        names.insert(at, names.pop(names.index(name)))
     # int8 is what the app ships, so it is scored on the same clips as the recommendation.
     entries = [(name, pid, named[pid][name],
                 TEST if name == "same, int8" or named[pid][name] == named[pid]["recommended"] else COMPARE)
