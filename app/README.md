@@ -33,6 +33,30 @@ These create a debug build that loads JavaScript from the dev server. For a test
 computer, add `--variant release` (Android) or `--configuration Release` (iOS). Change
 `com.example.robotbrain` in `app.json` if Apple rejects the bundle identifier.
 
+## Android APK
+
+On Linux, without Android Studio:
+
+```bash
+npm ci
+npm run models
+./scripts/build-android.sh
+```
+
+The script prebuilds `android/`, builds a release APK for `arm64-v8a` with the JavaScript bundle
+inside, and prints its path. The APK runs without a dev server and is signed with the template's
+debug keystore, so it is only suitable for personal testing. Install it with
+`adb install -r <apk>`, or copy it to the phone and open it.
+
+It needs:
+
+- JDK 21 in `~/Android/jdk` or `JAVA_HOME`.
+- The Android SDK in `~/Android/Sdk` or `ANDROID_HOME`, with the packages `platforms;android-37.0`,
+  `build-tools;37.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1`, and `platform-tools` for `adb`.
+
+Install both with the [command line tools](https://developer.android.com/studio#command-line-tools-only)
+(unpacked to `~/Android/Sdk/cmdline-tools/latest`) and `sdkmanager`.
+
 ## Wake word test
 
 1. Open the app, allow the microphone, and wait for the status `listening`.
