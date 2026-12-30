@@ -6,12 +6,13 @@ import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { sentenceSplitter, speaker, Voice } from './speech';
 import { runTool, Toolbox, toolbox } from './tools';
-import type { Brain, BrainConfig, BrainDeps, BrainState, LlmConfig, Provider } from './types';
+import type { Brain, BrainConfig, BrainDeps, BrainState, LlmConfig, Provider, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
 export const MAX_ROUNDS = 6;
 export const IDLE_RESET_MS = 10 * 60_000;
-export const MAX_HISTORY_CHARS = 100_000;
+/** Groq and home servers have much smaller limits than Anthropic. */
+export const MAX_HISTORY_CHARS = { anthropic: 100_000, openai: 24_000 };
 /** A photo costs about this many characters' worth of tokens. */
 export const PHOTO_CHARS = 6000;
 
@@ -19,6 +20,19 @@ const INTERRUPTED = '(The user interrupted before you finished.)';
 const TOO_MANY_STEPS = 'That took too many steps, so I stopped.';
 const REFUSED = "Sorry, I can't help with that.";
 const CUT_OFF = 'The reply was cut off. Raise the token limit in settings.';
+
+const NO_VISION =
+  /(image|vision|multi-?modal).*(not supported|only supported|unsupported)|(not support|n't support|unsupported).*(image|vision|multi-?modal)|not a multi-?modal|missing data required for image|content.*must be a string/i;
+/** A rejection for the number or size of photos, from a model that can see them. */
+const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
+
+/** Whether a shorter conversation could be accepted. A limit on the number of requests does not depend on it. */
+function tooMuch({ status, detail }: BrainError): boolean {
+  if (status === 429) {
+    return !/requests per|\bRP[MD]\b/i.test(detail) && /token|\bTP[MD]\b|too large|request size|context/i.test(detail);
+  }
+  return status === 400 || status === 413 || status === 422;
+}
 
 type Turn = {
   captureId: number | null;
@@ -62,6 +76,8 @@ export class RobotBrain implements Brain {
   /** The capture whose wake phrase was heard. A longer version of it is not discarded. */
   private phraseHeardFor: number | null = null;
   private listening: AbortController | null = null;
+  /** Speech-to-text providers that reject the `prompt` field. */
+  private noPrompt = new Set<string>();
 
   constructor(private deps: BrainDeps) {}
 
@@ -144,7 +160,7 @@ export class RobotBrain implements Brain {
     const earlier = this.turn?.captureId === captureId ? this.turn : null;
     if (!this.turn?.running) this.setState('transcribing');
     const server = await abortable(this.server(config.providers, config.stt.providerId, config.stt.model), signal);
-    const transcript = await transcribe(this.deps.fetch, server, config.stt, wav, signal);
+    const transcript = await this.transcribe(server, config.stt, wav, signal);
     if (signal.aborted) return;
 
     const matched = afterWakePhrase(transcript, this.wakePhrase);
@@ -166,6 +182,21 @@ export class RobotBrain implements Brain {
     }
     this.deps.events.onTranscript(command);
     this.start(command, captureId);
+  }
+
+  /** The wake phrase is sent as the prompt, so that the model knows how to spell it. */
+  private async transcribe(server: Server, stt: SttConfig, wav: Uint8Array, signal: AbortSignal): Promise<string> {
+    const send = (prompt?: string) => transcribe(this.deps.fetch, server, stt, wav, signal, prompt);
+    const key = JSON.stringify([server.provider.id, server.provider.baseUrl]);
+    if (this.noPrompt.has(key)) return send();
+    try {
+      return await send(this.wakePhrase);
+    } catch (error) {
+      if (!(error instanceof BrainError && (error.status === 400 || error.status === 422))) throw error;
+      const transcript = await send();
+      this.noPrompt.add(key);
+      return transcript;
+    }
   }
 
   private start(command: string, captureId: number | null): void {
@@ -216,40 +247,47 @@ export class RobotBrain implements Brain {
     if (
       key !== this.conversationKey ||
       Date.now() - this.lastUsed > IDLE_RESET_MS ||
-      historySize(this.history) > MAX_HISTORY_CHARS
+      historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema]
     ) {
       this.history = [];
       this.conversationKey = key;
     }
-    const history = this.history;
-    turn.history = history;
-    turn.start = history.length;
     turn.notes = this.notes;
     this.notes = [];
-    const note = turn.notes.length
-      ? `[You already did this: ${turn.notes.join('; ')}. Do not repeat movements or changes unless asked.]\n`
-      : '';
-    history.push(chat.user(note + turn.command));
 
-    try {
-      await this.converse(turn, config, llm, server, chat, system, tools);
-    } catch (error) {
-      if (signal.aborted) {
-        if (history[history.length - 1]?.role !== 'assistant') history.push(chat.assistant(INTERRUPTED));
+    for (let retried = false; ; retried = true) {
+      const history = this.history;
+      turn.history = history;
+      turn.start = history.length;
+      turn.sentPhoto = false;
+      const done = [...turn.notes, ...turn.actions];
+      const note = done.length
+        ? `[You already did this: ${done.join('; ')}. Do not repeat movements or changes unless asked.]\n`
+        : '';
+      history.push(chat.user(note + turn.command));
+
+      try {
+        await this.converse(turn, config, llm, server, chat, system, tools);
         return;
-      }
-      history.length = turn.start;
-      this.notes = [...turn.notes, ...turn.actions];
-      if (error instanceof BrainError && error.status && [400, 413, 415, 422, 500].includes(error.status)) {
-        if (turn.sentPhoto && /image|vision|multi-?modal|content.*string/i.test(error.detail)) {
+      } catch (error) {
+        if (signal.aborted) {
+          if (history[history.length - 1]?.role !== 'assistant') history.push(chat.assistant(INTERRUPTED));
+          return;
+        }
+        history.length = turn.start;
+        this.notes = [...turn.notes, ...turn.actions];
+        if (!(error instanceof BrainError && error.status)) throw error;
+        if (turn.sentPhoto && [400, 413, 415, 422, 500].includes(error.status) && NO_VISION.test(error.detail) && !PHOTO_LIMIT.test(error.detail)) {
           throw new BrainError(`The model "${llm.model}" cannot look at pictures. Choose a vision model in settings.`);
         }
-        // The server cannot take this conversation, so the next turn starts a new one.
-        if (error.status !== 500) this.history = [];
+        if (retried || !turn.start || !tooMuch(error)) throw error;
+        // The server cannot take this much, so the command is repeated in a new conversation.
+        this.history = [];
+        this.notes = [];
+        this.setState('thinking');
+      } finally {
+        this.lastUsed = Date.now();
       }
-      throw error;
-    } finally {
-      this.lastUsed = Date.now();
     }
   }
 

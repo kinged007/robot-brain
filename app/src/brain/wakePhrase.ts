@@ -24,24 +24,32 @@ export function normalize(text: string): string {
     .trim();
 }
 
-/** At most one letter added, dropped or changed. */
-function close(a: string, b: string): boolean {
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  const skipA = a.length >= b.length ? 1 : 0;
-  const skipB = b.length >= a.length ? 1 : 0;
-  return a.slice(i + skipA) === b.slice(i + skipB);
+/** The number of letters that have to be added, dropped or changed. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    row = next;
+  }
+  return row[b.length];
 }
+
+/** A likely mishearing of the name, such as "Robert" for "robot". */
+const similar = (word: string, name: string) =>
+  (name.length >= 3 && word.startsWith(name.slice(0, 3))) || (name.length >= 5 && distance(word, name) <= 2);
 
 const isVariant = (word: string, expected: string) => (VARIANTS[expected] ?? [expected]).includes(word);
 
-/** The number of words that make up the phrase at `at`, or 0. */
-function matchAt(list: Word[], at: number, lead: string[], name: string): number {
+/** The number of words that make up the phrase at `at`, or 0. `loose` also takes a mishearing after the lead. */
+function matchAt(list: Word[], at: number, lead: string[], name: string, loose = false): number {
   const nameAt = (i: number) => {
     if (i >= list.length) return 0;
-    if (close(list[i].text, name)) return 1;
-    return list[i + 1] && list[i].text + list[i + 1].text === name ? 2 : 0;
+    if (distance(list[i].text, name) <= 1) return 1;
+    if (list[i + 1] && list[i].text + list[i + 1].text === name) return 2;
+    return loose && lead.length && similar(list[i].text, name) ? 1 : 0;
   };
   if (lead.every((expected, i) => list[at + i] && isVariant(list[at + i].text, expected))) {
     const length = nameAt(at + lead.length);
@@ -62,16 +70,17 @@ export function afterWakePhrase(transcript: string, phrase: string): string | nu
   const list = words(transcript);
   // Ordinary English, such as "what is a robot", must not be cut in the middle of a clause.
   const startsClause = (i: number) => i === 0 || /[.!?,;:…。]/.test(transcript.slice(list[i - 1].end, list[i].start));
-  const find = (before: string[], exact: boolean) => {
+  const find = (before: string[], exact: boolean, loose = false) => {
     for (let i = 0; i < list.length; i++) {
       if (exact && !before.every((word, j) => list[i + j]?.text === word)) continue;
-      if (before.length && list[i].text === 'a' && !startsClause(i)) continue;
-      const length = matchAt(list, i, before, name);
+      // With a mishearing of the name, "he" for "hey" would also match "I think he got it".
+      if (before.length && (list[i].text === 'a' || (loose && !exact)) && !startsClause(i)) continue;
+      const length = matchAt(list, i, before, name, loose);
       if (length) return { at: i, length };
     }
     return null;
   };
-  const whole = find(lead, true) ?? find(lead, false);
+  const whole = find(lead, true) ?? find(lead, false) ?? find(lead, true, true) ?? find(lead, false, true);
   const match = whole ?? find([], false);
   if (!match) return null;
   if (!whole && lead.length && !startsClause(match.at)) return transcript.trim();

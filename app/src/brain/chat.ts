@@ -35,6 +35,8 @@ export interface ChatSchema {
   /** An assistant message written by the app, to close a turn that did not finish. */
   assistant(text: string): Message;
   results(results: ToolResult[]): Message[];
+  /** The history as it goes to the server. */
+  sent(history: Message[]): Message[];
   send(request: ChatRequest): Promise<Reply>;
 }
 

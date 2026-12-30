@@ -18,7 +18,19 @@ test.each([
   ['Okay. A robot, dance', 'dance'],
   ['Hey, robot.', ''],
   ['Turn around', null],
-  ['Hey Robert, turn around', null],
+  ['Hey Robert, turn left', 'turn left'],
+  ['Hey Rob, turn left', 'turn left'],
+  ['Hey Rowboat, turn left', 'turn left'],
+  ['Hey Robbie, turn left', 'turn left'],
+  ['Hey Roblox, turn left', 'turn left'],
+  ['Hey Roberto, stop', 'stop'],
+  ['I think he got it', null],
+  ['He Robert, stop', 'stop'],
+  ['Hey there, turn left', null],
+  ['Hey Bob, turn left', null],
+  ['Hey Ruben, dinner is ready', null],
+  ['Thank you', null],
+  ['Robert, turn left', null],
 ])('%s', (transcript, command) => {
   expect(afterWakePhrase(transcript, 'hey robot')).toBe(command);
 });
@@ -26,4 +38,9 @@ test.each([
 test('matches other phrases', () => {
   expect(afterWakePhrase('OK, robot: go', 'okay robot')).toBe('go');
   expect(afterWakePhrase('High robot go', 'hi robot')).toBe('go');
+});
+
+test('a short name is not matched by two changed letters', () => {
+  expect(afterWakePhrase('Hey box, go', 'hey max')).toBeNull();
+  expect(afterWakePhrase('Hey mat, go', 'hey max')).toBe('go');
 });

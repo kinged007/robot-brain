@@ -272,7 +272,7 @@ test('keeps the conversation until it is idle, large, reconfigured or forgotten'
   expect(await turn()).toBe(3);
   now += IDLE_RESET_MS + 1;
   expect(await turn()).toBe(1);
-  expect(await turn('x'.repeat(MAX_HISTORY_CHARS))).toBe(3);
+  expect(await turn('x'.repeat(MAX_HISTORY_CHARS.openai))).toBe(3);
   expect(await turn()).toBe(1);
   s.brain.configure(config({ personality: 'Grumpy.' }), 'hey robot');
   expect(await turn()).toBe(1);

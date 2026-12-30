@@ -74,19 +74,24 @@ export function redact(text: string, secrets: (string | null)[]): string {
   return secrets.reduce<string>((out, secret) => (secret ? out.split(secret).join('***') : out), text);
 }
 
-/** Shortened and without the key, for messages that quote the server. */
-export function serverDetail(body: string, server: Server): string {
+/** What the server said, without the key. */
+function serverMessage(body: string, server: Server): string {
   let message = body;
   try {
     const json = JSON.parse(body);
     message = json.error?.message ?? (typeof json.error === 'string' ? json.error : (json.message ?? body));
   } catch {}
-  return redact(String(message), [server.apiKey]).replace(/\s+/g, ' ').trim().slice(0, 160);
+  return redact(String(message), [server.apiKey]).replace(/\s+/g, ' ').trim();
+}
+
+/** Shortened, for messages that quote the server. */
+export function serverDetail(body: string, server: Server): string {
+  return serverMessage(body, server).slice(0, 160);
 }
 
 export function statusError(server: Server, status: number, body: string, retryAfter: string | null): BrainError {
   const { name } = server.provider;
-  const detail = serverDetail(body, server);
+  const detail = serverMessage(body, server);
   let message: string;
   if (status === 401 || status === 403) message = `${name} refused the API key. Check the key in settings.`;
   else if (status === 404) {
@@ -98,7 +103,7 @@ export function statusError(server: Server, status: number, body: string, retryA
     message = `${name} rate limit reached. Try again ${seconds > 0 ? `in ${seconds} s` : 'shortly'}.`;
   } else if (status === 529 || status === 503) message = `${name} is overloaded. Try again shortly.`;
   else if (status >= 500) message = `${name} had a server error (${status}). Try again.`;
-  else message = `${name} rejected the request (${status}): ${detail}`;
+  else message = `${name} rejected the request (${status}): ${detail.slice(0, 160)}`;
   return new BrainError(message, status, detail);
 }
 

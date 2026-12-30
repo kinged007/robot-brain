@@ -28,8 +28,10 @@ export function transcribe(
   { model, language }: SttConfig,
   wav: Uint8Array,
   signal: AbortSignal,
+  prompt?: string,
 ): Promise<string> {
-  const { body, contentType } = multipart({ model, ...(language ? { language } : {}) }, wav);
+  const fields = { model, ...(language ? { language } : {}), ...(prompt ? { prompt } : {}) };
+  const { body, contentType } = multipart(fields, wav);
   const headers = { 'content-type': contentType, ...authHeaders(server) };
   const url = endpoint(server.provider, '/audio/transcriptions');
   const init = { method: 'POST', headers, body };

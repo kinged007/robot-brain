@@ -4,6 +4,10 @@ import { readEvents } from './sse';
 
 type Pending = { id: string; name: string; arguments: string };
 
+/** Vision servers limit the photos in one request. */
+const MAX_PHOTOS = 2;
+export const OLD_PHOTO = '(An older photo that is no longer available.)';
+
 /** Drops <think> sections, which some servers put in the reply text. */
 function withoutThinking(onText: (delta: string) => void) {
   let buffer = '';
@@ -52,13 +56,31 @@ export const openai: ChatSchema = {
       },
     ];
   },
+  sent(history) {
+    let photos = 0;
+    return history
+      .slice()
+      .reverse()
+      .map((message) => {
+        if (!Array.isArray(message.content)) return message;
+        const content = message.content
+          .slice()
+          .reverse()
+          .map((part) =>
+            part.type === 'image_url' && ++photos > MAX_PHOTOS ? { type: 'text', text: OLD_PHOTO } : part,
+          )
+          .reverse();
+        return { ...message, content };
+      })
+      .reverse();
+  },
   send({ fetch, server, llm, system, tools, history, signal, onText }) {
     const limit = /\/\/api\.openai\.com\//.test(server.provider.baseUrl) ? 'max_completion_tokens' : 'max_tokens';
     const body = {
       model: llm.model,
       [limit]: llm.maxTokens,
       stream: true,
-      messages: [{ role: 'system', content: system }, ...history],
+      messages: [{ role: 'system', content: system }, ...openai.sent(history)],
       ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
       ...(llm.effort ? { reasoning_effort: llm.effort } : {}),
     };

@@ -27,6 +27,7 @@ export const anthropic: ChatSchema = {
       })),
     },
   ],
+  sent: (history) => history,
   async send(request) {
     try {
       return await send(request);
