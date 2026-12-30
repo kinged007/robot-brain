@@ -1,0 +1,374 @@
+import { anthropic } from './anthropic';
+import { synthesize, transcribe } from './audioApi';
+import type { ChatSchema, Message, Reply, ToolResult } from './chat';
+import { abortable, abortError, BrainError, Server } from './http';
+import { openai } from './openai';
+import { systemPrompt } from './prompt';
+import { sentenceSplitter, speaker, Voice } from './speech';
+import { runTool, Toolbox, toolbox } from './tools';
+import type { Brain, BrainConfig, BrainDeps, BrainState, LlmConfig, Provider } from './types';
+import { afterWakePhrase, normalize } from './wakePhrase';
+
+export const MAX_ROUNDS = 6;
+export const IDLE_RESET_MS = 10 * 60_000;
+export const MAX_HISTORY_CHARS = 100_000;
+/** A photo costs about this many characters' worth of tokens. */
+export const PHOTO_CHARS = 6000;
+
+const INTERRUPTED = '(The user interrupted before you finished.)';
+const TOO_MANY_STEPS = 'That took too many steps, so I stopped.';
+const REFUSED = "Sorry, I can't help with that.";
+const CUT_OFF = 'The reply was cut off. Raise the token limit in settings.';
+
+type Turn = {
+  captureId: number | null;
+  command: string;
+  abort: AbortController;
+  done: Promise<void>;
+  running: boolean;
+  /** The conversation this turn was added to, and where it starts in it. */
+  history: Message[] | null;
+  start: number;
+  notes: string[];
+  actions: string[];
+  sentPhoto: boolean;
+};
+
+export function historySize(history: Message[]): number {
+  let photos = 0;
+  const text = JSON.stringify(history, function (this: { type?: unknown }, key, value) {
+    if (typeof value === 'string' && ((key === 'data' && this.type === 'base64') || value.startsWith('data:image/'))) {
+      photos++;
+      return '';
+    }
+    return value;
+  });
+  return text.length + photos * PHOTO_CHARS;
+}
+
+export class RobotBrain implements Brain {
+  private config: BrainConfig | null = null;
+  private wakePhrase = '';
+  private wakeId: number | null = null;
+  private cancelled = false;
+  private history: Message[] = [];
+  /** Settings that the conversation so far depends on. */
+  private conversationKey = '';
+  private lastUsed = 0;
+  /** Actions that the model did and that the history no longer shows. */
+  private notes: string[] = [];
+  private turn: Turn | null = null;
+  private state: BrainState = 'idle';
+  /** The capture whose wake phrase was heard. A longer version of it is not discarded. */
+  private phraseHeardFor: number | null = null;
+  private listening: AbortController | null = null;
+
+  constructor(private deps: BrainDeps) {}
+
+  configure(config: BrainConfig, wakePhrase: string): void {
+    this.config = config;
+    this.wakePhrase = wakePhrase;
+  }
+
+  wake(captureId: number): void {
+    this.interrupt();
+    this.wakeId = captureId;
+    this.cancelled = false;
+  }
+
+  cancel(): void {
+    this.interrupt();
+    this.cancelled = true;
+  }
+
+  forget(): void {
+    this.interrupt();
+    this.history = [];
+    this.notes = [];
+    this.turn = null;
+  }
+
+  sendText(text: string): void {
+    const command = text.trim();
+    if (!command) return;
+    this.listening?.abort();
+    this.deps.events.onTranscript(command);
+    this.start(command, null);
+  }
+
+  capture(captureId: number, wav: Uint8Array): void {
+    if (this.cancelled || (this.wakeId !== null && captureId !== this.wakeId)) return;
+    this.listening?.abort();
+    const listening = (this.listening = new AbortController());
+    this.hear(captureId, wav, listening.signal).catch((error) => {
+      if (listening.signal.aborted) return;
+      this.report(error);
+      if (!this.turn?.running) this.setState('idle');
+    });
+  }
+
+  private interrupt(): void {
+    this.listening?.abort();
+    this.turn?.abort.abort();
+    this.stopBody();
+    this.setState('idle');
+  }
+
+  private stopBody(): void {
+    this.deps.body.stop().catch(() => this.deps.events.onError('The robot body did not respond to stop.'));
+  }
+
+  private setState(state: BrainState): void {
+    if (state === this.state) return;
+    this.state = state;
+    this.deps.events.onState(state);
+  }
+
+  private report(error: unknown): void {
+    this.deps.events.onError(error instanceof BrainError ? error.message : 'Something went wrong. Try again.');
+  }
+
+  private async server(providers: Provider[], providerId: string, model: string): Promise<Server> {
+    const provider = providers.find((p) => p.id === providerId);
+    if (!provider) throw new BrainError('The selected provider is missing. Choose one in settings.');
+    const apiKey = await this.deps.getApiKey(providerId).catch(() => {
+      throw new BrainError(`The API key for ${provider.name} could not be read. Enter it again in settings.`);
+    });
+    return { provider, apiKey, model };
+  }
+
+  private async hear(captureId: number, wav: Uint8Array, signal: AbortSignal): Promise<void> {
+    const config = this.config;
+    if (!config?.stt) throw new BrainError('Choose a speech-to-text model in settings.');
+    // The turn of an earlier capture with this id keeps running until the longer transcript is known.
+    const earlier = this.turn?.captureId === captureId ? this.turn : null;
+    if (!this.turn?.running) this.setState('transcribing');
+    const server = await abortable(this.server(config.providers, config.stt.providerId, config.stt.model), signal);
+    const transcript = await transcribe(this.deps.fetch, server, config.stt, wav, signal);
+    if (signal.aborted) return;
+
+    const matched = afterWakePhrase(transcript, this.wakePhrase);
+    if (matched !== null) this.phraseHeardFor = captureId;
+    const discard = matched === null && config.discardWithoutPhrase && this.phraseHeardFor !== captureId;
+    const command = discard ? '' : (matched ?? transcript);
+    if (discard) this.deps.events.onDiscard(transcript);
+    if (!command || (earlier && normalize(earlier.command) === normalize(command))) {
+      if (!this.turn?.running) this.setState('idle');
+      return;
+    }
+    if (earlier) {
+      earlier.abort.abort();
+      this.stopBody();
+      await earlier.done;
+      if (signal.aborted) return;
+      if (earlier.history === this.history) this.history.length = Math.min(this.history.length, earlier.start);
+      if (earlier.history) this.notes = [...earlier.notes, ...earlier.actions];
+    }
+    this.deps.events.onTranscript(command);
+    this.start(command, captureId);
+  }
+
+  private start(command: string, captureId: number | null): void {
+    const previous = this.turn;
+    if (previous?.running) {
+      previous.abort.abort();
+      this.stopBody();
+    }
+    const turn: Turn = {
+      captureId,
+      command,
+      abort: new AbortController(),
+      done: Promise.resolve(),
+      running: true,
+      history: null,
+      start: 0,
+      notes: [],
+      actions: [],
+      sentPhoto: false,
+    };
+    this.turn = turn;
+    // The previous turn finishes writing to the history before this one reads it.
+    turn.done = (previous?.done ?? Promise.resolve()).then(async () => {
+      try {
+        if (!turn.abort.signal.aborted) await this.run(turn);
+      } catch (error) {
+        if (!turn.abort.signal.aborted) this.report(error);
+      } finally {
+        turn.running = false;
+        if (this.turn === turn) this.setState('idle');
+      }
+    });
+  }
+
+  private async run(turn: Turn): Promise<void> {
+    const config = this.config;
+    if (!config?.llm) throw new BrainError('Choose a model in settings.');
+    const { llm } = config;
+    const { signal } = turn.abort;
+    this.setState('thinking');
+    const server = await abortable(this.server(config.providers, llm.providerId, llm.model), signal);
+    const chat = server.provider.schema === 'anthropic' ? anthropic : openai;
+    const system = systemPrompt(config, this.wakePhrase);
+    const tools = toolbox(config);
+
+    // A change to the model, prompt or tools invalidates earlier thinking blocks.
+    const key = JSON.stringify([server.provider.schema, server.provider.baseUrl, llm.model, system, tools.specs]);
+    if (
+      key !== this.conversationKey ||
+      Date.now() - this.lastUsed > IDLE_RESET_MS ||
+      historySize(this.history) > MAX_HISTORY_CHARS
+    ) {
+      this.history = [];
+      this.conversationKey = key;
+    }
+    const history = this.history;
+    turn.history = history;
+    turn.start = history.length;
+    turn.notes = this.notes;
+    this.notes = [];
+    const note = turn.notes.length
+      ? `[You already did this: ${turn.notes.join('; ')}. Do not repeat movements or changes unless asked.]\n`
+      : '';
+    history.push(chat.user(note + turn.command));
+
+    try {
+      await this.converse(turn, config, llm, server, chat, system, tools);
+    } catch (error) {
+      if (signal.aborted) {
+        if (history[history.length - 1]?.role !== 'assistant') history.push(chat.assistant(INTERRUPTED));
+        return;
+      }
+      history.length = turn.start;
+      this.notes = [...turn.notes, ...turn.actions];
+      if (error instanceof BrainError && error.status && [400, 413, 415, 422, 500].includes(error.status)) {
+        if (turn.sentPhoto && /image|vision|multi-?modal|content.*string/i.test(error.detail)) {
+          throw new BrainError(`The model "${llm.model}" cannot look at pictures. Choose a vision model in settings.`);
+        }
+        // The server cannot take this conversation, so the next turn starts a new one.
+        if (error.status !== 500) this.history = [];
+      }
+      throw error;
+    } finally {
+      this.lastUsed = Date.now();
+    }
+  }
+
+  private async converse(
+    turn: Turn,
+    config: BrainConfig,
+    llm: LlmConfig,
+    server: Server,
+    chat: ChatSchema,
+    system: string,
+    tools: Toolbox,
+  ): Promise<void> {
+    const history = turn.history!;
+    const { signal } = turn.abort;
+    const { events } = this.deps;
+    const voice = await this.voice(config, signal);
+    const speech = speaker(
+      voice,
+      signal,
+      () => this.setState('speaking'),
+      (error, fallback) => {
+        const reason = error instanceof BrainError ? error.message : 'Playback failed.';
+        events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
+      },
+    );
+    let reply = '';
+    const splitter = sentenceSplitter(speech.add);
+    const onText = (delta: string) => {
+      if (signal.aborted) return;
+      reply += delta;
+      splitter.push(delta);
+      events.onReply(reply.trim());
+    };
+    const say = (text: string) => {
+      onText(reply ? ` ${text}` : text);
+      splitter.flush();
+    };
+
+    try {
+      for (let round = 0; ; round++) {
+        if (reply) reply += ' ';
+        const answer: Reply = await chat.send({
+          fetch: this.deps.fetch,
+          server,
+          llm,
+          system,
+          tools: tools.specs,
+          history,
+          signal,
+          onText,
+        });
+        splitter.flush();
+        if (signal.aborted) throw abortError();
+
+        if (answer.stop === 'refusal') {
+          history.length = turn.start;
+          this.notes = [...turn.notes, ...turn.actions];
+          say(REFUSED);
+          break;
+        }
+        const capped = answer.stop === 'tools' && round >= MAX_ROUNDS;
+        if (answer.stop !== 'tools' || capped) {
+          const cut = answer.stop === 'length';
+          if (!answer.message) {
+            if (cut) throw new BrainError(CUT_OFF);
+            history.push(chat.assistant('Done.'));
+            break;
+          }
+          history.push(answer.message);
+          if (answer.calls.length) {
+            const reason = capped ? 'Not run: too many steps for one command.' : 'Not run: the reply was cut off.';
+            history.push(...chat.results(answer.calls.map(({ id }) => ({ id, content: reason, isError: true }))));
+            history.push(chat.assistant(capped ? TOO_MANY_STEPS : reason));
+          }
+          if (capped) say(TOO_MANY_STEPS);
+          if (cut) events.onError(CUT_OFF);
+          break;
+        }
+
+        history.push(answer.message!);
+        const results: ToolResult[] = [];
+        for (const call of answer.calls) {
+          results.push(
+            await runTool(call, {
+              deps: this.deps,
+              toolbox: tools,
+              signal,
+              setState: (state) => this.setState(state),
+              actions: turn.actions,
+            }),
+          );
+        }
+        history.push(...chat.results(results));
+        turn.sentPhoto ||= results.some((r) => r.photo);
+        if (signal.aborted) throw abortError();
+        this.setState('thinking');
+      }
+    } finally {
+      // Speech that is still queued must not run into the next turn.
+      await abortable(speech.done(), signal);
+    }
+  }
+
+  /** A speech server that cannot be set up is reported, and the device voice is used. */
+  private async voice(config: BrainConfig, signal: AbortSignal): Promise<Voice> {
+    const { tts } = config;
+    const { audioOut } = this.deps;
+    const device: Voice = {
+      play: (audio) => audioOut.play(audio.bytes, audio.mediaType, signal),
+      speak: (text) => audioOut.speak(text, tts.kind === 'device' ? tts.voice : undefined, signal),
+    };
+    if (tts.kind === 'device') return device;
+    try {
+      const server = await abortable(this.server(config.providers, tts.providerId, tts.model), signal);
+      return { ...device, synthesize: (text) => synthesize(this.deps.fetch, server, tts.voice, text, signal) };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.report(error);
+      return device;
+    }
+  }
+}
