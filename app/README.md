@@ -98,7 +98,8 @@ The app works in portrait and landscape. **Show what you said and the reply** hi
 Bot mode.
 
 After a spoken reply the robot keeps listening for a set time (**Keep listening after a reply**):
-speech without the wake word goes to the speech provider, and a thin border shows in Bot mode. There is no
+speech without the wake word goes to the speech provider, and in Bot mode a slowly pulsing border in the
+listening color shows. There is no
 echo cancellation, so the first 0.4 s after the reply does not start a recording. Telling the robot,
 in any words, to stop or be quiet makes the model call `end_conversation`, which ends this.
 A model that rejects tools is used without them, so it can neither move, look nor end the

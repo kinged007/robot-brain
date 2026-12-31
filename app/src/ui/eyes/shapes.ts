@@ -22,6 +22,31 @@ const LISTENING_OVER_GREEN = '#ffe14d';
 export const listeningColor = (eyeColor: string) =>
   eyeColor === '#35c759' ? LISTENING_OVER_GREEN : LISTENING;
 
+/**
+ * The border around the area: outlines drawn over each other, and a pulse that lowers the opacity
+ * of all of them to `low` and back, taking `ms` each way.
+ */
+export const BORDERS = {
+  strong: {
+    layers: [
+      { width: 40, opacity: 0.14 },
+      { width: 22, opacity: 0.3 },
+      { width: 10, opacity: 1 },
+    ],
+    low: 0.55,
+    ms: 600,
+  },
+  thin: {
+    layers: [
+      { width: 20, opacity: 0.1 },
+      { width: 12, opacity: 0.25 },
+      { width: 6, opacity: 1 },
+    ],
+    low: 0.65,
+    ms: 2000,
+  },
+};
+
 const TONES: Record<Exclude<Tone, 'eye'>, string> = {
   white: '#f2f2f5',
   red: '#ff5a4a',

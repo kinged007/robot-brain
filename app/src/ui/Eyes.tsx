@@ -3,7 +3,7 @@ import { Animated, Easing, LayoutChangeEvent, StyleSheet, Text, View } from 'rea
 
 import type { Shot } from './eyes/director';
 import { Area, Item, place, Pose } from './eyes/pose';
-import { Box, shapeBoxes, toneColor } from './eyes/shapes';
+import { BORDERS, Box, shapeBoxes, toneColor } from './eyes/shapes';
 
 export const BACKGROUND = '#050507';
 const MOVE_MS = 600;
@@ -200,19 +200,14 @@ export const Eyes = memo(function Eyes({ shot, color }: { shot: Shot; color: str
   );
 });
 
-const GLOW = [
-  { inset: 0, width: 24, opacity: 0.12 },
-  { inset: 0, width: 13, opacity: 0.28 },
-  { inset: 0, width: 5, opacity: 1 },
-];
-
 export function Border({ kind, color }: { kind: Shot['border']; color: string }) {
   const [opacity] = useState(() => new Animated.Value(1));
   useEffect(() => {
-    if (kind !== 'strong') return;
+    if (!kind) return;
+    const { low, ms } = BORDERS[kind];
     const step = (toValue: number) =>
-      Animated.timing(opacity, { toValue, duration: 600, useNativeDriver: true });
-    const animation = Animated.loop(Animated.sequence([step(0.55), step(1)]));
+      Animated.timing(opacity, { toValue, duration: ms, useNativeDriver: true });
+    const animation = Animated.loop(Animated.sequence([step(low), step(1)]));
     animation.start();
     return () => {
       animation.stop();
@@ -223,19 +218,15 @@ export function Border({ kind, color }: { kind: Shot['border']; color: string })
   if (!kind) return null;
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="none">
-      {kind === 'strong' ? (
-        GLOW.map((layer) => (
-          <View
-            key={layer.width}
-            style={[
-              styles.border,
-              { borderColor: color, borderWidth: layer.width, opacity: layer.opacity },
-            ]}
-          />
-        ))
-      ) : (
-        <View style={[styles.border, { borderColor: color, borderWidth: 2, opacity: 0.7 }]} />
-      )}
+      {BORDERS[kind].layers.map((layer) => (
+        <View
+          key={layer.width}
+          style={[
+            styles.border,
+            { borderColor: color, borderWidth: layer.width, opacity: layer.opacity },
+          ]}
+        />
+      ))}
     </Animated.View>
   );
 }

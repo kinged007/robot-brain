@@ -209,7 +209,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
       <Animated.Text style={[styles.hint, { bottom: insets.bottom + 24, opacity: hintOpacity }]}>
         tap to stop, hold to leave
       </Animated.Text>
-      <Border kind={shot.border} color={shot.border === 'strong' ? listening : device.eyeColor} />
+      <Border kind={shot.border} color={listening} />
       <CameraHost facing={device.camera} />
     </Pressable>
   );
