@@ -114,3 +114,5 @@ npm test
   settings on a phone override the values until **Recommended values** is pressed. New model file
   names also go into `scripts/fetch-models.mjs` and `src/listener/recognizer.ts`.
 - `modules/recording-feedback`: iOS module that enables vibration and the chime while recording.
+- `modules/loopback`: Android module that receives a browser sign-in callback on `127.0.0.1`. Its JVM
+  tests run with `cd android && ./gradlew :loopback:testDebugUnitTest`, after a prebuild.
