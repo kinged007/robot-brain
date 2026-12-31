@@ -72,7 +72,7 @@ export function Picker({
       {items && items.length > SHOWN && <Field label="Filter" value={filter} onChangeText={setFilter} />}
       {matches && (
         <Row>
-          {matches.slice(0, SHOWN).map((item) => (
+          {matches.slice(0, named ? undefined : SHOWN).map((item) => (
             <Button
               key={item.value}
               label={item.label}

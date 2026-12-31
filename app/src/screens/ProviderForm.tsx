@@ -118,6 +118,7 @@ export function ProviderForm({ provider, onDone }: { provider?: Provider; onDone
           { value: 'openai', label: 'OpenAI schema' },
           { value: 'anthropic', label: 'Anthropic schema' },
           { value: 'elevenlabs', label: 'ElevenLabs schema' },
+          { value: 'deepgram', label: 'Deepgram schema' },
         ]}
         value={schema}
         onSelect={setSchema}

@@ -1,13 +1,13 @@
 /** Contract between the brain (plain TypeScript), the device layer and the settings screens. */
 
-export type Schema = 'openai' | 'anthropic' | 'elevenlabs';
+export type Schema = 'openai' | 'anthropic' | 'elevenlabs' | 'deepgram';
 
 /** A server the app talks to. Its API key is stored in the device's secure storage under `id`. */
 export type Provider = {
   id: string;
   name: string;
   schema: Schema;
-  /** `openai`: includes the version path (https://api.groq.com/openai/v1). `anthropic` and `elevenlabs`: the host root. */
+  /** `openai`: includes the version path (https://api.groq.com/openai/v1). `anthropic`, `elevenlabs` and `deepgram`: the host root. */
   baseUrl: string;
 };
 

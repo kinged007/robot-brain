@@ -116,9 +116,10 @@ test('settings saved without the follow-up time get the default', () => {
   expect(parseSettings({ device: { followUpSeconds: 7 } }).device.followUpSeconds).toBe(10);
 });
 
-const eleven = { id: 'e1', name: 'ElevenLabs', schema: 'elevenlabs', baseUrl: 'https://api.elevenlabs.io' } as const;
+const speechOnly = ['elevenlabs', 'deepgram'] as const;
 
-test('ElevenLabs is loaded for text to speech and for nothing else', () => {
+test.each(speechOnly)('%s is loaded for text to speech and for nothing else', (schema) => {
+  const eleven = { id: 'e1', name: 'Speech', schema, baseUrl: 'https://speech.test' };
   const choice = { providerId: 'e1', model: 'm' };
   const brain: AppSettings['brain'] = {
     ...settings.brain,
@@ -134,10 +135,15 @@ test('ElevenLabs is loaded for text to speech and for nothing else', () => {
   expect(loaded.tts).toEqual(brain.tts);
 });
 
-test('a change from or to the ElevenLabs schema clears what used the provider', () => {
-  const to = fitToSchema(settings.brain, { ...provider, schema: 'elevenlabs' });
+test.each(speechOnly)('a change from or to the %s schema clears what used the provider', (schema) => {
+  const to = fitToSchema(settings.brain, { ...provider, schema });
   expect(to).toEqual({ ...settings.brain, llm: null, stt: null, tts: { kind: 'device' } });
-  const from = { ...settings.brain, providers: [{ ...provider, schema: 'elevenlabs' as const }] };
+  const from = { ...settings.brain, providers: [{ ...provider, schema }] };
   expect(fitToSchema(from, provider)).toEqual({ ...from, llm: null, stt: null, tts: { kind: 'device' } });
   expect(fitToSchema(settings.brain, { ...provider, schema: 'anthropic' })).toBe(settings.brain);
+});
+
+test('a change between the two text to speech only schemas clears the voice', () => {
+  const brain = { ...settings.brain, providers: [{ ...provider, schema: 'elevenlabs' as const }] };
+  expect(fitToSchema(brain, { ...provider, schema: 'deepgram' }).tts).toEqual({ kind: 'device' });
 });

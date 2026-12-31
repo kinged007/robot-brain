@@ -1,22 +1,7 @@
-import { abortable, authHeaders, BrainError, endpoint, exchange, Server } from './http';
-
-/** A list entry whose value is an id that means nothing to the user. */
-export type Choice = { value: string; label: string };
+import { Choice, getJson, noList, Server } from './http';
 
 /** Low delay, half the credit cost per character of the larger models, and served over plain HTTP. */
 export const ELEVENLABS_MODEL = 'eleven_flash_v2_5';
-
-const TIMEOUT_MS = 15_000;
-
-function getJson(fetcher: typeof fetch, server: Server, path: string, signal: AbortSignal): Promise<any> {
-  const url = endpoint(server.provider, path);
-  return exchange(fetcher, server, url, { headers: authHeaders(server) }, signal, TIMEOUT_MS, async (x) =>
-    abortable(x.response.json(), x.signal).catch(() => null),
-  );
-}
-
-const noList = (server: Server, what: string) =>
-  new BrainError(`${server.provider.name} sent no ${what} list. Check the address in settings.`);
 
 /** The models that can do text to speech, the suggested one first. */
 export async function elevenLabsModels(fetcher: typeof fetch, server: Server, signal: AbortSignal): Promise<Choice[]> {

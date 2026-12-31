@@ -44,6 +44,19 @@ export function transcribe(
 
 export type Audio = { bytes: Uint8Array; mediaType: string };
 
+/** `type`: what the audio is when the server does not say. */
+function speechRequest({ provider, model }: Server, voice: string, input: string) {
+  if (provider.schema === 'elevenlabs') {
+    const path = `/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`;
+    return { path, json: { text: input, model_id: model }, type: 'audio/mpeg' };
+  }
+  if (provider.schema === 'deepgram') {
+    const path = `/v1/speak?model=${encodeURIComponent(voice)}&encoding=mp3`;
+    return { path, json: { text: input }, type: 'audio/mpeg' };
+  }
+  return { path: '/audio/speech', json: { model, voice, input, response_format: 'wav' }, type: 'audio/wav' };
+}
+
 export function synthesize(
   fetcher: typeof fetch,
   server: Server,
@@ -52,18 +65,13 @@ export function synthesize(
   signal: AbortSignal,
 ): Promise<Audio> {
   const headers = { 'content-type': 'application/json', ...authHeaders(server) };
-  const elevenLabs = server.provider.schema === 'elevenlabs';
-  const body = JSON.stringify(
-    elevenLabs ? { text: input, model_id: server.model } : { model: server.model, voice, input, response_format: 'wav' },
-  );
-  const path = elevenLabs
-    ? `/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`
-    : '/audio/speech';
+  const { path, json, type: expected } = speechRequest(server, voice, input);
+  const body = JSON.stringify(json);
   const url = endpoint(server.provider, path);
   const init = { method: 'POST', headers, body };
   return exchange(fetcher, server, url, init, signal, AUDIO_TIMEOUT_MS, async (x) => {
     const bytes = new Uint8Array(await abortable(x.response.arrayBuffer(), x.signal));
     const type = x.response.headers.get('content-type')?.split(';')[0];
-    return { bytes, mediaType: type?.startsWith('audio/') ? type : elevenLabs ? 'audio/mpeg' : 'audio/wav' };
+    return { bytes, mediaType: type?.startsWith('audio/') ? type : expected };
   });
 }

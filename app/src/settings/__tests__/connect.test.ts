@@ -174,6 +174,7 @@ test.each([
   ['Google Gemini', `AIza${'a'.repeat(35)}`],
   ['Google Gemini', `AQ.${'a'.repeat(40)}`],
   ['ElevenLabs', `sk_${'0a'.repeat(24)}`],
+  ['Deepgram', '0a'.repeat(20)],
 ])('%s accepts its key format only', (label, key) => {
   const formats = PRESETS.flatMap((p) => (p.guide?.kind === 'key' ? [[p.label, p.guide.keyFormat] as const] : []));
   expect(formats.filter(([, format]) => format.test(key)).map(([name]) => name)).toEqual([label]);

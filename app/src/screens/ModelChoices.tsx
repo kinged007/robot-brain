@@ -1,14 +1,20 @@
 import * as Speech from 'expo-speech';
+import * as WebBrowser from 'expo-web-browser';
 import { useState } from 'react';
 import { Text } from 'react-native';
 
-import { fetchElevenLabsModels, fetchElevenLabsVoices, fetchModels } from '../assistant/listModels';
-import { ELEVENLABS_MODEL } from '../brain';
+import {
+  fetchDeepgramVoices,
+  fetchElevenLabsModels,
+  fetchElevenLabsVoices,
+  fetchModels,
+} from '../assistant/listModels';
+import { DEEPGRAM_MODEL, DEEPGRAM_VOICE, ELEVENLABS_MODEL, fitVoice, groqVoices } from '../brain';
 import type { LlmConfig, Provider, Schema } from '../brain/types';
-import { defaultMaxTokens, EFFORTS, nextMaxTokens } from '../settings/model';
+import { defaultMaxTokens, EFFORTS, nextMaxTokens, textToSpeechOnly } from '../settings/model';
 import { ANTHROPIC_HINT, ANTHROPIC_MODEL } from '../settings/presets';
 import { getSettings, updateBrain, useSettings } from '../settings/store';
-import { Chips, Field, styles } from '../ui/components';
+import { Button, Chips, Field, styles } from '../ui/components';
 import { Picker } from '../ui/Picker';
 
 const NONE = '';
@@ -178,9 +184,13 @@ function TtsSection({ providers }: { providers: Provider[] }) {
   });
   const provider = providers.find((p) => p.id === draft.providerId);
   const elevenLabs = provider?.schema === 'elevenlabs';
+  const deepgram = provider?.schema === 'deepgram';
+  const listed = groqVoices(draft.model);
+  const onGroq = /\/\/api\.groq\.com\//.test(provider?.baseUrl ?? '');
 
   const change = (changes: Partial<typeof draft>) => {
     const next = { ...draft, ...changes };
+    if (changes.model !== undefined) next.voice = fitVoice(next.model, next.voice);
     setDraft(next);
     const model = next.model.trim();
     const voice = next.voice.trim();
@@ -195,13 +205,11 @@ function TtsSection({ providers }: { providers: Provider[] }) {
 
   const select = (providerId: string) => {
     if (providerId === draft.providerId) return;
-    const toElevenLabs = providers.find((p) => p.id === providerId)?.schema === 'elevenlabs';
-    change({
-      providerId,
-      model: toElevenLabs ? ELEVENLABS_MODEL : '',
-      // An ElevenLabs voice id means nothing to another server, and the reverse.
-      ...((elevenLabs || toElevenLabs) && { voice: '' }),
-    });
+    const schema = providers.find((p) => p.id === providerId)?.schema;
+    // A voice of a text to speech only provider means nothing to another one, and the reverse.
+    const voice = textToSpeechOnly(provider?.schema) || textToSpeechOnly(schema) ? '' : draft.voice;
+    if (schema === 'deepgram') change({ providerId, model: DEEPGRAM_MODEL, voice: DEEPGRAM_VOICE });
+    else change({ providerId, model: schema === 'elevenlabs' ? ELEVENLABS_MODEL : '', voice });
   };
 
   return (
@@ -215,27 +223,48 @@ function TtsSection({ providers }: { providers: Provider[] }) {
       />
       {provider ? (
         <>
-          <Picker
-            key={provider.id}
-            label="Model"
-            value={draft.model}
-            onChange={(model) => change({ model })}
-            named={elevenLabs}
-            load={() =>
-              elevenLabs ? fetchElevenLabsModels(provider) : fetchModels(provider, undefined, 'tts')
-            }
-          />
-          {elevenLabs ? (
+          {!deepgram && (
             <Picker
-              key={`voice-${provider.id}`}
+              key={provider.id}
+              label="Model"
+              value={draft.model}
+              onChange={(model) => change({ model })}
+              named={elevenLabs}
+              load={() =>
+                elevenLabs ? fetchElevenLabsModels(provider) : fetchModels(provider, undefined, 'tts')
+              }
+            />
+          )}
+          {elevenLabs || deepgram || listed ? (
+            <Picker
+              key={`voice-${provider.id}-${draft.model}`}
               label="Voice"
               value={draft.voice}
               onChange={(voice) => change({ voice })}
               named
-              load={() => fetchElevenLabsVoices(provider)}
+              load={async () =>
+                elevenLabs
+                  ? fetchElevenLabsVoices(provider)
+                  : deepgram
+                    ? fetchDeepgramVoices(provider)
+                    : (listed ?? [])
+              }
             />
           ) : (
             <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
+          )}
+          {onGroq && listed && (
+            <>
+              <Text style={styles.detail}>Groq may require an admin to accept the model terms once.</Text>
+              <Button
+                label="Open the model terms"
+                onPress={() =>
+                  void WebBrowser.openBrowserAsync(
+                    `https://console.groq.com/playground?model=${encodeURIComponent(draft.model)}`,
+                  )
+                }
+              />
+            </>
           )}
           {!(draft.model.trim() && draft.voice.trim()) && (
             <Text style={styles.detail}>The device voice is used until model and voice are set.</Text>
@@ -255,10 +284,10 @@ function TtsSection({ providers }: { providers: Provider[] }) {
 
 export function ModelChoices() {
   const { providers } = useSettings().brain;
-  // The Anthropic API has no speech endpoints, and ElevenLabs is used for text to speech only.
+  // The Anthropic API has no speech endpoints.
   return (
     <>
-      <LlmSection providers={providers.filter((p) => p.schema !== 'elevenlabs')} />
+      <LlmSection providers={providers.filter((p) => !textToSpeechOnly(p.schema))} />
       <SttSection providers={providers.filter((p) => p.schema === 'openai')} />
       <TtsSection providers={providers.filter((p) => p.schema !== 'anthropic')} />
     </>

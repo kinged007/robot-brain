@@ -1,4 +1,4 @@
-import { Choice, elevenLabsModels, elevenLabsVoices, listModels, ModelPurpose, Provider } from '../brain';
+import { Choice, deepgramVoices, elevenLabsModels, elevenLabsVoices, listModels, ModelPurpose, Provider } from '../brain';
 import { getApiKey } from '../settings/store';
 import { appFetch } from './assistant';
 
@@ -30,3 +30,6 @@ export const fetchElevenLabsModels = (provider: Provider): Promise<Choice[]> =>
 
 export const fetchElevenLabsVoices = (provider: Provider): Promise<Choice[]> =>
   request(provider, undefined, (apiKey, signal) => elevenLabsVoices(appFetch, { provider, apiKey }, signal));
+
+export const fetchDeepgramVoices = (provider: Provider): Promise<Choice[]> =>
+  request(provider, undefined, (apiKey, signal) => deepgramVoices(appFetch, { provider, apiKey }, signal));

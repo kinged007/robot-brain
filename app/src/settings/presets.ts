@@ -14,11 +14,16 @@ export type Preset = Omit<Provider, 'id'> & {
 
 const BILLING = 'An API key is billed separately from a ChatGPT or Claude subscription.';
 
-const keyGuide = (keyUrl: string, keyFormat: RegExp, create: string): KeyGuide => ({
+const keyGuide = (
+  keyUrl: string,
+  keyFormat: RegExp,
+  create: string,
+  copy = 'Copy the key, then close the page.',
+): KeyGuide => ({
   kind: 'key',
   keyUrl,
   keyFormat,
-  steps: ['Open the key page and sign in.', create, 'Copy the key, then close the page.'],
+  steps: ['Open the key page and sign in.', create, copy],
 });
 
 export const PRESETS: Preset[] = [
@@ -88,6 +93,20 @@ export const PRESETS: Preset[] = [
     ),
   },
   {
+    label: 'Deepgram',
+    name: 'Deepgram',
+    schema: 'deepgram',
+    baseUrl: 'https://api.deepgram.com',
+    note: 'Text to speech only.',
+    info: 'New accounts get free credit without a card.',
+    guide: keyGuide(
+      'https://console.deepgram.com/signup?jump=keys',
+      /^[0-9a-z]{32,64}$/,
+      'Press "Create a New API Key", enter a name and press "Create Key".',
+      'Copy the key, which is shown only once. Press "Got it", then close the page.',
+    ),
+  },
+  {
     label: 'Home server (Ollama)',
     name: 'Home server',
     schema: 'openai',
@@ -99,7 +118,7 @@ export const PRESETS: Preset[] = [
     name: 'Gateway',
     schema: 'openai',
     baseUrl: '',
-    note: 'OpenAI schema: include the version path, such as /v1. Anthropic and ElevenLabs schemas: the host only.',
+    note: 'OpenAI schema: include the version path, such as /v1. Other schemas: the host only.',
   },
 ];
 

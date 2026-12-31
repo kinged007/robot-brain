@@ -118,6 +118,7 @@ export function authHeaders({ provider, apiKey }: Server): Record<string, string
   if (provider.schema === 'anthropic') {
     return { 'anthropic-version': '2026-10-21', ...(apiKey ? { 'x-api-key': apiKey } : {}) };
   }
+  if (provider.schema === 'deepgram') return apiKey ? { Authorization: `Token ${apiKey}` } : {};
   if (provider.schema === 'elevenlabs') return apiKey ? { 'xi-api-key': apiKey } : {};
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
@@ -133,7 +134,7 @@ function serverMessage(body: string, server: Server): string {
     const json = JSON.parse(body);
     // `detail` is an object, or a list for a validation error.
     const detail = server.provider.schema === 'elevenlabs' ? (json.detail?.[0] ?? json.detail) : undefined;
-    message = detail?.message ?? detail?.msg ?? json.error?.message ?? (typeof json.error === 'string' ? json.error : (json.message ?? body));
+    message = detail?.message ?? detail?.msg ?? json.error?.message ?? (typeof json.error === 'string' ? json.error : (json.message ?? json.err_msg ?? body));
   } catch {}
   return redact(String(message), [server.apiKey]).replace(/\s+/g, ' ').trim();
 }
@@ -142,6 +143,14 @@ function serverMessage(body: string, server: Server): string {
 export function serverDetail(body: string, server: Server): string {
   return serverMessage(body, server).slice(0, 160);
 }
+
+const needsTerms = (body: string) => {
+  try {
+    return JSON.parse(body).error?.code === 'model_terms_required';
+  } catch {
+    return false;
+  }
+};
 
 /** The causes that the status code alone does not tell apart. */
 function elevenLabsProblem({ provider, apiKey }: Server, status: number, body: string): string | undefined {
@@ -170,6 +179,9 @@ export function statusError(server: Server, status: number, body: string, retryA
   let message: string;
   const known = server.provider.schema === 'elevenlabs' ? elevenLabsProblem(server, status, body) : undefined;
   if (known) message = known;
+  else if (status === 400 && needsTerms(body)) {
+    message = `${name} requires an organisation admin to accept the terms of this model once. Use the button under Text to speech in Settings.`;
+  } else if (status === 402 && server.provider.schema === 'deepgram') message = `The ${name} credit is used up.`;
   else if (status === 401 || status === 403) message = `${name} refused the API key. Check the key in settings.`;
   else if (status === 404) {
     message = server.model
@@ -220,3 +232,16 @@ export async function exchange<T>(
     limit.close();
   }
 }
+
+/** A list entry whose value is an id that means nothing to the user. */
+export type Choice = { value: string; label: string };
+
+export function getJson(fetcher: typeof fetch, server: Server, path: string, signal: AbortSignal): Promise<any> {
+  const url = endpoint(server.provider, path);
+  return exchange(fetcher, server, url, { headers: authHeaders(server) }, signal, 15_000, async (x) =>
+    abortable(x.response.json(), x.signal).catch(() => null),
+  );
+}
+
+export const noList = (server: Server, what: string) =>
+  new BrainError(`${server.provider.name} sent no ${what} list. Check the address in settings.`);

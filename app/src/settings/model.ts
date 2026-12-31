@@ -26,6 +26,9 @@ export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 's
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
 
+export const textToSpeechOnly = (schema: Schema | undefined) =>
+  schema === 'elevenlabs' || schema === 'deepgram';
+
 /**
  * Some servers count `max_tokens` against a per-minute limit in advance. Anthropic counts thinking
  * towards it.
@@ -80,8 +83,8 @@ function parseProvider(raw: Json): Provider | null {
   const name = text(raw.name);
   const baseUrl = text(raw.baseUrl);
   if (!providerId || !name || !baseUrl || !isHttpUrl(baseUrl)) return null;
-  if (schema !== 'openai' && schema !== 'anthropic' && schema !== 'elevenlabs') return null;
-  return { id: providerId, name, schema, baseUrl };
+  if (schema !== 'openai' && schema !== 'anthropic' && !textToSpeechOnly(schema as Schema)) return null;
+  return { id: providerId, name, schema: schema as Schema, baseUrl };
 }
 
 export const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -110,8 +113,7 @@ export function parseSettings(value: unknown): AppSettings {
 
   const rawLlm = object(brain.llm);
   let llm: LlmConfig | null = null;
-  // ElevenLabs is for text to speech only.
-  const chatProviders = providers.filter((p) => p.schema !== 'elevenlabs');
+  const chatProviders = providers.filter((p) => !textToSpeechOnly(p.schema));
   const llmProvider = chatProviders.find((p) => p.id === rawLlm.providerId);
   const llmModel = text(rawLlm.model);
   if (llmProvider && llmModel) {
@@ -194,10 +196,10 @@ export function providerUses(brain: BrainConfig, providerId: string): string[] {
   ].filter((use): use is string => Boolean(use));
 }
 
-/** Clears the choices of a saved provider that changes from or to the ElevenLabs schema. */
+/** Clears the choices of a saved provider that changes from or to a text to speech only schema. */
 export function fitToSchema(brain: BrainConfig, { id, schema }: Provider): BrainConfig {
   const before = brain.providers.find((p) => p.id === id)?.schema;
-  if (!before || before === schema || (before !== 'elevenlabs' && schema !== 'elevenlabs')) return brain;
+  if (!before || before === schema || (!textToSpeechOnly(before) && !textToSpeechOnly(schema))) return brain;
   return { ...removeProvider(brain, id), providers: brain.providers };
 }
 
