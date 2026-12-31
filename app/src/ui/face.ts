@@ -73,3 +73,8 @@ export function face({ healthy, capturing, followUp, takingPhoto, state, express
   if (followUp) return pair(eye(110, 130, '#4dffb0', { ring: 12 }), 'blink');
   return expressive('#3a7bd5', expression, 'blink');
 }
+
+/** The size of the eyes for the area they have, which holds the widest pair and its movement at 1. */
+export function eyeScale(width: number, height: number): number {
+  return Math.min(width / 360, height / 240, 1.5);
+}

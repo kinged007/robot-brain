@@ -93,6 +93,9 @@ are stored only in secure storage.
 Plain http is allowed for servers on the home network. The settings screens warn when a base URL uses
 plain http to another address.
 
+The app works in portrait and landscape. **Show what you said and the reply** hides both texts in
+Bot mode.
+
 After a spoken reply the robot keeps listening for a set time (**Keep listening after a reply**):
 speech without the wake word goes to the speech provider, and the eyes are green rings. There is no
 echo cancellation, so the first 0.4 s after the reply does not start a recording. Telling the robot,

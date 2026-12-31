@@ -1,5 +1,5 @@
 import type { BrainState } from '../../brain/types';
-import { face, FaceInput } from '../face';
+import { eyeScale, face, FaceInput } from '../face';
 
 const input: FaceInput = {
   healthy: true,
@@ -38,4 +38,10 @@ test('each expression has its own idle eyes', () => {
   const expressions = ['neutral', 'happy', 'sad', 'surprised', 'curious'] as const;
   const faces = expressions.map((expression) => JSON.stringify(face({ ...input, expression })));
   expect(new Set(faces).size).toBe(expressions.length);
+});
+
+test('the eyes fit the area in both orientations', () => {
+  expect(eyeScale(360, 500)).toBe(1);
+  expect(eyeScale(640, 168)).toBeCloseTo(0.7);
+  expect(eyeScale(1200, 900)).toBe(1.5);
 });

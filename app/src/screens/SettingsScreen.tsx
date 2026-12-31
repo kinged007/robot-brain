@@ -122,7 +122,7 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
         onSelect={(value) => updateDevice({ brightness: Number(value) })}
       />
       <Toggle
-        label="Captions"
+        label="Show what you said and the reply"
         value={device.captions}
         onChange={(captions) => updateDevice({ captions })}
       />
