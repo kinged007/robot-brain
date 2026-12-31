@@ -10,6 +10,7 @@ import {
   SLEEP_AFTER_MINUTES,
 } from '../settings/model';
 import { updateBrain, updateDevice, useSettings } from '../settings/store';
+import { softColor } from '../ui/eyes/shapes';
 import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
 import { MemoryScreen } from './MemoryScreen';
 import { ModelChoices } from './ModelChoices';
@@ -154,7 +155,7 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
             onPress={() => updateDevice({ eyeColor: value })}
             style={[
               local.swatch,
-              { backgroundColor: value },
+              { backgroundColor: softColor(value) },
               value === device.eyeColor && local.chosen,
             ]}
           />
