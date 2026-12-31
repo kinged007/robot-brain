@@ -70,6 +70,15 @@ TUNE_FULL = {"pos": 0, "near": 0, "speech": 3600, "speechnoisy": 900}
 NORMAL = ["clean", "babble10", "motor10"]
 
 
+# What the app ships now, all int8 with the gate.
+SHIPPED = {
+    pid: dict(model=model, score=score, threshold=threshold, blanks=blanks, paths=8, gate=True)
+    for pid, model, score, threshold, blanks in (
+        ("hey_robot", "zhen-c16-int8", 3.0, 0.05, 0), ("hey_computer", "giga-int8", 3.0, 0.05, 1),
+        ("hey_jarvis", "zhen-c16-int8", 5.0, 0.01, 0), ("okay_robot", "giga-int8", 3.0, 0.05, 1))
+}
+
+
 def model_dir(data, name):
     return data / "x" / MODELS[name]["dir"] / MODELS[name]["dir"]
 
@@ -530,13 +539,17 @@ def stage_pron(data):
     words = tune([dict(start, kw=name) if name else start for name in PRONUNCIATIONS])
     save("pron", words)
     diagnose("tune", start)
-    rows = words + tune([dict(settings(pick(words)), blanks=0)])
+    kw = settings(pick(words))
+    rows = words + tune([dict(kw, blanks=0), dict(kw, blanks=0, paths=16)])
     save("pron", rows)
-    kw = settings(pick(rows))
-    rows = rows + tune([dict(kw, score=s, threshold=t) for s, t in ((4.0, 0.05), (5.0, 0.05), (4.0, 0.03))])
+    eight = settings(pick([r for r in rows if r["paths"] == 8]))
+    rows += tune([dict(eight, score=s, threshold=t) for s, t in ((4.0, 0.05), (4.0, 0.03))])
     save("pron", rows)
-    chosen = settings(pick(rows))
-    final = run(data, [(dict(chosen, model=m), "hey_robot", "test", TEST) for m in ("zhen-c16-fp32", "zhen-c16-int8")])
+    # The best setting at each path count, so their trade-off can be stated.
+    chosen = [settings(pick([r for r in rows if r["paths"] == n])) for n in (8, 16)]
+    plan = [(dict(c, model=m), "hey_robot") for c in chosen for m in ("zhen-c16-fp32", "zhen-c16-int8")]
+    plan += [(SHIPPED[p], p) for p in ("hey_robot", "hey_jarvis")]
+    final = run(data, [(c, p, "test", TEST) for c, p in plan])
     save("pron", [dict(r, name="tune") for r in rows] + [dict(r, name="test") for r in final])
 
 
@@ -546,22 +559,24 @@ def stage_cost(data):
     samples = np.concatenate([speech[: 60 * SR], noisy[: 60 * SR]])
     results = json.loads((HERE / "results" / "test.json").read_text())
     models = sorted({r["model"].split("-fp32")[0].split("-int8")[0] for r in results if r["name"] == "recommended"})
-    configs = [APP_TODAY] + [dict(APP_TODAY, model=f"{m}-{kind}", paths=n, gate=True)
-                             for m in models for kind in ("int8", "fp32") for n in (4, 8, 16)]
-    spotters = [spotter(data, c, "hey_robot") for c in configs]
+    configs = [("app before", "hey_robot", APP_TODAY)] + [("shipped", p, c) for p, c in SHIPPED.items()]
+    configs += [("", "hey_robot", dict(SHIPPED["hey_robot"], model=f"{m}-{kind}", paths=n))
+                for m in models for kind in ("int8", "fp32") for n in (4, 8, 16)]
+    spotters = [spotter(data, c, p) for _, p, c in configs]
     cpu, loads = [[] for _ in configs], []
     # Rounds interleave the configurations, so a change in machine load affects all of them.
     for _ in range(3):
-        for n, (config, kws) in enumerate(zip(configs, spotters)):
+        for n, ((_, _, config), kws) in enumerate(zip(configs, spotters)):
             loads.append(float(Path("/proc/loadavg").read_text().split()[0]))
             began = time.process_time()
             stream(kws, [samples], gate=config["gate"])
             cpu[n].append((time.process_time() - began) / (len(samples) / SR))
     ratios = [np.median(np.array(x) / np.array(cpu[0])) for x in cpu]
     out = [f"one-minute load {min(loads):.0f} to {max(loads):.0f}"]
-    for c, x, ratio in zip(configs, cpu, ratios):
-        out.append(f"{c['model']:14} paths={c['paths']:<2} gate={int(c['gate'])} cpu {np.median(x):.4f} "
-                   f"s per s of audio, {ratio:.2f} x app today")
+    for (name, pid, c), x, ratio in zip(configs, cpu, ratios):
+        out.append(f"{name:10} {pid:12} {c['model']:14} score={c['score']} thr={c['threshold']} blanks={c['blanks']} "
+                   f"paths={c['paths']:<2} gate={int(c['gate'])} cpu {np.median(x):.4f} s per s of audio, "
+                   f"{ratio:.2f} x app before")
     (HERE / "results" / "cost.txt").write_text("\n".join(out) + "\n")
     print("\n".join(out))
 
