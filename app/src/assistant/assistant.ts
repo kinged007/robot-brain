@@ -109,7 +109,7 @@ const alarms = createAlarms({
     await listener.readyForPlayback(signal);
     if (signal.aborted) return;
     listener.closeFollowUp();
-    dispatch({ type: 'expression', expression: 'happy' });
+    dispatch({ type: 'ring' });
     wakeFeedback(true);
   },
   ringing(on) {
@@ -121,6 +121,10 @@ const alarms = createAlarms({
     let said = false;
     withBrain((b) => (said = b.say(line, signal, 'timer')));
     return said;
+  },
+  show(line) {
+    dispatch({ type: 'remark', text: line, about: 'timer' });
+    dispatch({ type: 'error', message: `The robot could not speak. ${line}` });
   },
 });
 let watching = false;

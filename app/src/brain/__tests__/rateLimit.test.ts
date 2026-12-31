@@ -1,5 +1,6 @@
 import { createMemory } from '../memory';
 import { claude, claudeReply, config, Handler, json, openaiReply, Request, setup, stream } from '../testFakes';
+import { DEFAULT_HOME } from '../homeConfig';
 
 beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] }));
 afterEach(() => jest.useRealTimers());
@@ -292,4 +293,20 @@ test.each([false, true])('a task of 30 steps finishes within 8000 tokens per min
   expect(s.errors).toEqual([]);
   expect(s.deps.body.turn).toHaveBeenCalledTimes(30);
   expect(s.log.at(-1)).toBe('speak Found it.');
+});
+
+test.each([false, true])('keeps up with one command per 40 s with the ready-made tools on, memory %s', async (on) => {
+  const memory = createMemory({ read: async () => null, write: () => {} });
+  const llm = { providerId: 'o', model: 'llm', maxTokens: 1024 };
+  const s = setup(config({ memory: on, llm, home: DEFAULT_HOME }), memory);
+  const bucket = tokenBucket();
+  for (let i = 0; i < 400; i++) s.replies.push(bucket);
+  for (let i = 0; i < 60; i++) {
+    const before = Date.now();
+    await say(s, 'turn left');
+    await run(40_000 - (Date.now() - before));
+  }
+  expect(JSON.stringify(s.chats()[0].body.tools)).toContain('look_up');
+  expect(s.errors).toEqual([]);
+  expect(s.log.filter((l) => l === 'speak Turned left.')).toHaveLength(60);
 });

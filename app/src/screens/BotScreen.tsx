@@ -160,7 +160,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
   const dim = useSyncExternalStore(stage.subscribe, () => Boolean(stage.get().dim));
   const settled = useSyncExternalStore(stage.subscribe, () => stage.get().settled);
   const { capturing, followUp, noise, voices } = snapshot;
-  const { state, expression } = view;
+  const { state, expression, rings } = view;
   const messageId = view.messages.at(-1)?.id ?? 0;
   const sleepAfterMs = device.sleepAfterMinutes * 60000;
   useLayoutEffect(() => () => stage.stop(), [stage]);
@@ -181,6 +181,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
       state,
       expression,
       messageId,
+      rings,
       noise,
       voices,
       sleepAfterMs,
@@ -195,6 +196,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
     state,
     expression,
     messageId,
+    rings,
     noise,
     voices,
     sleepAfterMs,

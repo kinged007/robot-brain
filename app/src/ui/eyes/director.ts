@@ -34,6 +34,8 @@ export type Input = {
   expression: Expression;
   /** Changes with each new message. */
   messageId: number;
+  /** Changes with each chime of a timer. */
+  rings?: number;
   noise: { id: number; loud: boolean } | null;
   voices: boolean;
   /** Zero is never. */
@@ -69,6 +71,7 @@ export type Memory = {
   shown: Expression;
   shownAt: number;
   messageId: number;
+  rings?: number;
   noiseId: number | null;
   voices: boolean;
   /** For acts and the captions. */
@@ -350,6 +353,7 @@ export function direct(
   const changedScene = scene !== previous.scene;
   const newMessage = previous.started && input.messageId !== previous.messageId;
   const newExpression = previous.started && input.expression !== previous.expression;
+  const rang = previous.started && input.rings !== previous.rings;
   const newNoise = previous.started && input.noise && input.noise.id !== previous.noiseId;
   let memory: Memory = {
     ...previous,
@@ -358,6 +362,7 @@ export function direct(
     expression: input.expression,
     fresh: newExpression ? input.expression !== 'neutral' : previous.fresh,
     messageId: input.messageId,
+    rings: input.rings,
     noiseId: input.noise?.id ?? previous.noiseId,
     voices: input.voices,
   };
@@ -366,12 +371,12 @@ export function direct(
     // A frame without a time marks the start of a scene.
     memory = { ...memory, queue: [], until: now, glanceAt: now + between(random, 6000, 15000) };
     memory.frame = { ...memory.frame, ms: 0, held: false };
-  } else if (newMessage && scene === 'idle') memory = { ...memory, queue: [], until: now };
-  if (scene !== 'idle' || changedScene || input.followUp || newMessage || newExpression) {
+  } else if ((newMessage || rang) && scene === 'idle') memory = { ...memory, queue: [], until: now };
+  if (scene !== 'idle' || changedScene || input.followUp || newMessage || newExpression || rang) {
     memory = { ...memory, idleSince: now, sleepSince: now, asleep: false };
   }
   // A problem can last for hours, so only its start counts.
-  if ((scene !== 'idle' && scene !== 'problem') || changedScene || input.followUp || newMessage || newExpression) {
+  if ((scene !== 'idle' && scene !== 'problem') || changedScene || input.followUp || newMessage || newExpression || rang) {
     memory = { ...memory, brightSince: now };
   }
   // Counted from the end of a conversation.

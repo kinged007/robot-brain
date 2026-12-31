@@ -153,7 +153,6 @@ Each message to the language model starts with the phone's local date, time and 
   stops the ringing.
 - **Look things up:** the introduction of a Wikipedia article in the language of the question.
 - **Dice and coin:** random numbers and picks, made on the phone.
-
 - **Home Assistant:** one tool that sends a plain sentence to the assistant of your Home Assistant
   (`/api/conversation/process`). It reaches only the devices exposed to that assistant. The sign-in
   uses OAuth with PKCE (Android only), and its tokens are in secure storage. After the model has read
@@ -161,7 +160,7 @@ Each message to the language model starts with the phone's local date, time and 
   the next command of the person. Across commands, only the prompt tells the model not to follow
   such text.
 
-The definitions of the tools are sent with every request, about 370 tokens for all five. Your own
+The definitions of the tools are sent with every request, about 310 tokens for all five. Your own
 HTTP tools are under **Advanced**.
 
 ## Development

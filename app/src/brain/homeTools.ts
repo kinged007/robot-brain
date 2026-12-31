@@ -7,44 +7,40 @@ import { runTimer, Timers } from './timers';
 import { weather } from './weather';
 import { lookUp } from './wikipedia';
 
-const spec = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []): ToolSpec => ({
+const spec = (name: string, description: string, properties: Record<string, unknown>, required?: string[]): ToolSpec => ({
   name,
   description,
-  parameters: { type: 'object', properties, required },
+  parameters: { type: 'object', properties, ...(required && { required }) },
 });
 const string = (description?: string) => ({ type: 'string', ...(description && { description }) });
+const number = { type: 'number' };
 
 export const HOME_SPECS: Record<HomeTool, ToolSpec> = {
-  weather: spec('weather', 'Weather now and the next days.', { place: string('Omit for home') }),
+  weather: spec('weather', 'Weather and forecast.', { place: string('Omit for home') }),
   timers: spec(
     'timer',
-    'Set, list or cancel timers and reminders. They ring only while this app is open.',
+    'Timers and reminders. They ring only while this app is open.',
     {
       action: { type: 'string', enum: ['set', 'list', 'cancel'] },
-      minutes: { type: 'number' },
-      at: string('HH:MM or YYYY-MM-DD HH:MM, instead of minutes'),
-      text: string('What to remind of'),
-      id: { type: 'integer' },
+      minutes: number,
+      at: string('Instead of minutes: HH:MM or YYYY-MM-DD HH:MM'),
+      text: string(),
+      id: number,
     },
     ['action'],
   ),
-  lookUp: spec(
-    'look_up',
-    'Short Wikipedia summary of a topic.',
-    { topic: string(), language: string("The question's language code, such as en") },
-    ['topic'],
-  ),
-  dice: spec('random', 'Dice, coin or random pick. Use it instead of choosing yourself.', {
-    min: { type: 'integer' },
-    max: { type: 'integer' },
-    choices: { type: 'array', items: { type: 'string' } },
+  lookUp: spec('look_up', 'Wikipedia summary.', { topic: string(), language: string('Code, such as en') }, ['topic']),
+  dice: spec('random', 'Dice, coin or random pick.', {
+    min: number,
+    max: number,
+    choices: { type: 'array', items: string() },
   }),
 };
 
 export const HOME_ASSISTANT: ToolSpec = spec(
   'home_assistant',
-  'Control or ask about the smart devices at home, with one plain sentence.',
-  { text: string("Such as: turn off the kitchen light. In the person's language"), language: string('Its code, such as en') },
+  'Control or ask about home devices.',
+  { text: string("One sentence in the person's language"), language: string() },
   ['text'],
 );
 

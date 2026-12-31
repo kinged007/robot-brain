@@ -10,6 +10,8 @@ export type Message = {
 
 export type View = {
   state: BrainState;
+  /** How often a timer has chimed. */
+  rings?: number;
   expression: Expression;
   messages: Message[];
   /** Captions of the current turn. */
@@ -28,6 +30,8 @@ export type ViewEvent =
   | { type: 'transcript'; text: string }
   | { type: 'reply'; text: string }
   | { type: 'remark'; text: string; about?: 'noise' | 'timer' }
+  /** A chime of a timer. It wakes the eyes, also when the face does not change. */
+  | { type: 'ring' }
   | { type: 'error'; message: string | null }
   | { type: 'action'; action: string | null }
   | { type: 'forget' }
@@ -98,6 +102,8 @@ export function reduce(view: View, event: ViewEvent): View {
     case 'remark':
       // Not listed in Chat: nobody started a conversation.
       return { ...view, expression: event.about === 'timer' ? 'happy' : 'curious', transcript: '', reply: event.text };
+    case 'ring':
+      return { ...view, expression: 'happy', rings: (view.rings ?? 0) + 1 };
     case 'error':
       return { ...view, error: event.message };
     case 'action':

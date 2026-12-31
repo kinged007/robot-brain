@@ -641,3 +641,10 @@ test('the stage advances by itself, wakes on a touch and stops', () => {
   expect(shown).not.toHaveBeenCalled();
   jest.useRealTimers();
 });
+
+test('a chime of a timer ends sleep, also when the face was already happy', () => {
+  const changes = { sleepAfterMs: MINUTE, expression: 'happy' as const };
+  const { memory, now } = run(initialMemory(0), 0, 3 * MINUTE, changes);
+  expect(memory.asleep).toBe(true);
+  expect(step(memory, now, { ...changes, rings: 1 }).shot.asleep).toBe(false);
+});

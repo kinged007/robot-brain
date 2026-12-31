@@ -181,7 +181,7 @@ async function run(replies: string[]) {
 test('runs a home command and tells the model to use it only as asked', async () => {
   const { s, said } = await run([command, openaiReply('Opened.')]);
   expect(said).toEqual(['open the door']);
-  expect(s.chats()[0].body.messages[0].content).toContain('Use home_assistant only for what the person asked');
+  expect(s.chats()[0].body.messages[0].content).toContain('Use home_assistant only when the person asks');
 });
 
 test('refuses a home command after text from outside was read', async () => {
