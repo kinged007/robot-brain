@@ -65,12 +65,22 @@ test('listModels explains a wrong key and a wrong address', async () => {
   await expect(listModels(OPENAI, null, async () => json({}), signal)).rejects.toThrow('sent no model list');
 });
 
-test('checks an OpenRouter key on its own, and lists the speech models too', async () => {
-  const provider = { ...OPENAI, baseUrl: 'https://openrouter.ai/api/v1' };
-  const fetcher = jest.fn(async (url: string) => json({ data: [{ id: url }] }));
-  await expect(listModels(provider, 'k', fetcher as never, signal)).resolves.toEqual([
-    'https://openrouter.ai/api/v1/models?output_modalities=all',
+const OPENROUTER = { ...OPENAI, baseUrl: 'https://openrouter.ai/api/v1' };
+
+test.each([
+  ['llm', 'https://openrouter.ai/api/v1/models'],
+  ['stt', 'https://openrouter.ai/api/v1/models?output_modalities=transcription'],
+  ['tts', 'https://openrouter.ai/api/v1/models?output_modalities=speech'],
+] as const)('checks an OpenRouter key on its own and lists the %s models', async (purpose, url) => {
+  const fetcher = jest.fn(async (requested: string) => json({ data: [{ id: requested }] }));
+  await expect(listModels(OPENROUTER, 'k', fetcher as never, signal, purpose)).resolves.toEqual([url]);
+  expect(fetcher.mock.calls.map(([called]) => called)).toEqual(['https://openrouter.ai/api/v1/key', url]);
+});
+
+test('lists the OpenRouter language models for the connection test, and refuses a bad key', async () => {
+  const fetcher = jest.fn(async (requested: string) => json({ data: [{ id: requested }] }));
+  await expect(listModels(OPENROUTER, null, fetcher as never, signal)).resolves.toEqual([
+    'https://openrouter.ai/api/v1/models',
   ]);
-  expect(fetcher.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/key');
-  await expect(listModels(provider, 'bad', async () => json({}, 401), signal)).rejects.toThrow('refused the API key');
+  await expect(listModels(OPENROUTER, 'bad', async () => json({}, 401), signal)).rejects.toThrow('refused the API key');
 });

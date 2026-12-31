@@ -1,8 +1,9 @@
 import { RobotBrain } from './brain';
-import { fetchModels } from './models';
+import { fetchModels, ModelPurpose } from './models';
 import type { Brain, BrainDeps, Provider } from './types';
 
 export type * from './types';
+export type { ModelPurpose } from './models';
 
 export function createBrain(deps: BrainDeps): Brain {
   return new RobotBrain(deps);
@@ -14,6 +15,7 @@ export async function listModels(
   apiKey: string | null,
   fetcher: typeof fetch,
   signal: AbortSignal,
+  purpose: ModelPurpose = 'llm',
 ): Promise<string[]> {
-  return fetchModels(provider, apiKey, fetcher, signal);
+  return fetchModels(provider, apiKey, fetcher, signal, purpose);
 }

@@ -87,7 +87,7 @@ function LlmSection({ providers }: { providers: Provider[] }) {
             label="Model"
             value={draft.model}
             onChange={(model) => change({ model })}
-            load={() => fetchModels(provider)}
+            load={() => fetchModels(provider, undefined, 'llm')}
           />
           <Text style={styles.detail}>Effort (many servers reject it)</Text>
           <Chips
@@ -152,7 +152,7 @@ function SttSection({ providers }: { providers: Provider[] }) {
             label="Model"
             value={draft.model}
             onChange={(model) => change({ model })}
-            load={() => fetchModels(provider)}
+            load={() => fetchModels(provider, undefined, 'stt')}
           />
           <Field
             label="Language (optional, such as en)"
@@ -207,7 +207,7 @@ function TtsSection({ providers }: { providers: Provider[] }) {
             label="Model"
             value={draft.model}
             onChange={(model) => change({ model })}
-            load={() => fetchModels(provider)}
+            load={() => fetchModels(provider, undefined, 'tts')}
           />
           <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
           {!(draft.model.trim() && draft.voice.trim()) && (
