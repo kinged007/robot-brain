@@ -1,0 +1,18 @@
+one-minute load 1 to 4
+app before hey_robot    giga-int8      score=1.5 thr=0.25 blanks=1 paths=4  gate=0 cpu 0.0472 s per s of audio, 1.00 x app before
+shipped    hey_robot    zhen-c16-int8  score=3.0 thr=0.05 blanks=0 paths=8  gate=1 cpu 0.0453 s per s of audio, 0.97 x app before
+shipped    hey_computer giga-int8      score=3.0 thr=0.05 blanks=1 paths=8  gate=1 cpu 0.0490 s per s of audio, 1.04 x app before
+shipped    hey_jarvis   zhen-c16-int8  score=5.0 thr=0.01 blanks=0 paths=8  gate=1 cpu 0.0451 s per s of audio, 0.96 x app before
+shipped    okay_robot   giga-int8      score=3.0 thr=0.05 blanks=1 paths=8  gate=1 cpu 0.0490 s per s of audio, 1.04 x app before
+           hey_robot    giga-int8      score=3.0 thr=0.05 blanks=0 paths=4  gate=1 cpu 0.0491 s per s of audio, 1.04 x app before
+           hey_robot    giga-int8      score=3.0 thr=0.05 blanks=0 paths=8  gate=1 cpu 0.0488 s per s of audio, 1.03 x app before
+           hey_robot    giga-int8      score=3.0 thr=0.05 blanks=0 paths=16 gate=1 cpu 0.0480 s per s of audio, 1.06 x app before
+           hey_robot    giga-fp32      score=3.0 thr=0.05 blanks=0 paths=4  gate=1 cpu 0.0501 s per s of audio, 1.11 x app before
+           hey_robot    giga-fp32      score=3.0 thr=0.05 blanks=0 paths=8  gate=1 cpu 0.0520 s per s of audio, 1.13 x app before
+           hey_robot    giga-fp32      score=3.0 thr=0.05 blanks=0 paths=16 gate=1 cpu 0.0504 s per s of audio, 1.12 x app before
+           hey_robot    zhen-c16-int8  score=3.0 thr=0.05 blanks=0 paths=4  gate=1 cpu 0.0449 s per s of audio, 0.98 x app before
+           hey_robot    zhen-c16-int8  score=3.0 thr=0.05 blanks=0 paths=8  gate=1 cpu 0.0464 s per s of audio, 0.98 x app before
+           hey_robot    zhen-c16-int8  score=3.0 thr=0.05 blanks=0 paths=16 gate=1 cpu 0.0472 s per s of audio, 1.03 x app before
+           hey_robot    zhen-c16-fp32  score=3.0 thr=0.05 blanks=0 paths=4  gate=1 cpu 0.0507 s per s of audio, 1.04 x app before
+           hey_robot    zhen-c16-fp32  score=3.0 thr=0.05 blanks=0 paths=8  gate=1 cpu 0.0504 s per s of audio, 1.08 x app before
+           hey_robot    zhen-c16-fp32  score=3.0 thr=0.05 blanks=0 paths=16 gate=1 cpu 0.0491 s per s of audio, 1.05 x app before

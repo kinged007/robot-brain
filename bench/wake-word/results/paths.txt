@@ -1,0 +1,12 @@
+                       hey_robot    zhen-c16-fp32 score=3.0 thr=0.05 blanks=1 paths=4 gate=1 | miss alone  48.3 onebreath  57.5 pause  50.0 | delay1b p50/90/95/99 [0.51, 0.67, 0.69, 0.76] | fa/h   0.8 near%  23.3
+                       okay_robot   giga-fp32     score=3.0 thr=0.05 blanks=1 paths=4 gate=1 | miss alone  49.2 onebreath  45.0 pause  53.3 | delay1b p50/90/95/99 [0.56, 0.69, 0.71, 0.74] | fa/h   0.0 near%  17.8
+                       hey_jarvis   zhen-c16-fp32 score=5.0 thr=0.01 blanks=1 paths=4 gate=1 | miss alone  44.2 onebreath  51.7 pause  48.3 | delay1b p50/90/95/99 [0.52, 0.65, 0.66, 0.69] | fa/h   0.0 near%   7.8
+                       hey_computer giga-fp32     score=3.0 thr=0.05 blanks=1 paths=4 gate=1 | miss alone  37.5 onebreath  39.2 pause  44.2 | delay1b p50/90/95/99 [0.46, 0.61, 0.63, 0.68] | fa/h   0.0 near%   3.3
+                       hey_robot    zhen-c16-fp32 score=3.0 thr=0.05 blanks=1 paths=8 gate=1 | miss alone  29.2 onebreath  30.8 pause  35.0 | delay1b p50/90/95/99 [0.51, 0.67, 0.69, 0.7] | fa/h   0.8 near%  32.2
+                       okay_robot   giga-fp32     score=3.0 thr=0.05 blanks=1 paths=8 gate=1 | miss alone  41.7 onebreath  37.5 pause  40.0 | delay1b p50/90/95/99 [0.56, 0.68, 0.71, 0.73] | fa/h   0.0 near%  33.3
+                       hey_jarvis   zhen-c16-fp32 score=5.0 thr=0.01 blanks=1 paths=8 gate=1 | miss alone  19.2 onebreath  22.5 pause  21.7 | delay1b p50/90/95/99 [0.5, 0.65, 0.67, 1.08] | fa/h   4.0 near%  31.1
+                       hey_computer giga-fp32     score=3.0 thr=0.05 blanks=1 paths=8 gate=1 | miss alone  27.5 onebreath  31.7 pause  32.5 | delay1b p50/90/95/99 [0.46, 0.61, 0.63, 0.67] | fa/h   0.0 near%   8.9
+                       hey_robot    zhen-c16-fp32 score=3.0 thr=0.05 blanks=1 paths=16 gate=1 | miss alone  19.2 onebreath  16.7 pause  27.5 | delay1b p50/90/95/99 [0.51, 0.67, 0.68, 0.7] | fa/h   3.2 near%  51.1
+                       okay_robot   giga-fp32     score=3.0 thr=0.05 blanks=1 paths=16 gate=1 | miss alone  38.3 onebreath  35.8 pause  39.2 | delay1b p50/90/95/99 [0.56, 0.68, 0.71, 0.73] | fa/h   0.0 near%  36.7
+                       hey_jarvis   zhen-c16-fp32 score=5.0 thr=0.01 blanks=1 paths=16 gate=1 | miss alone   4.2 onebreath   6.7 pause   9.2 | delay1b p50/90/95/99 [0.48, 0.65, 0.69, 1.01] | fa/h  30.4 near%  53.3
+                       hey_computer giga-fp32     score=3.0 thr=0.05 blanks=1 paths=16 gate=1 | miss alone  21.7 onebreath  28.3 pause  27.5 | delay1b p50/90/95/99 [0.43, 0.59, 0.61, 0.63] | fa/h   0.0 near%  30.0
