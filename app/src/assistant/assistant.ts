@@ -25,10 +25,13 @@ export const useAssistantView = () => useSyncExternalStore(store.subscribe, stor
 
 let errorTimer: ReturnType<typeof setTimeout>;
 
+// The chime is the robot's own sound, which the noise detector must ignore.
+let ringing = false;
+
 function dispatch(event: ViewEvent): void {
   store.set(reduce(store.get(), event));
   const { state, action } = store.get();
-  listener.setBusy(state !== 'idle' || action !== null);
+  listener.setBusy(state !== 'idle' || action !== null || ringing);
   if (event.type === 'error' && event.message) {
     clearTimeout(errorTimer);
     errorTimer = setTimeout(() => dispatch({ type: 'error', message: null }), ERROR_MS);
@@ -67,7 +70,7 @@ function create(): Brain {
         dispatch({ type: 'transcript', text });
       },
       onReply: (text) => dispatch({ type: 'reply', text }),
-      onRemark: (text) => dispatch({ type: 'remark', text }),
+      onRemark: (text, about) => dispatch({ type: 'remark', text, about }),
       onDiscard: () => dispatch({ type: 'error', message: 'Ignored: no wake phrase heard' }),
       onError: (message) => dispatch({ type: 'error', message }),
       onTurnEnd: (ended) => {
@@ -104,12 +107,19 @@ const alarms = createAlarms({
     await listener.readyForPlayback(signal);
     if (signal.aborted) return;
     listener.closeFollowUp();
-    // So that the robot does not take its own chime for a noise around it.
-    listener.touched();
-    dispatch({ type: 'expression', expression: 'surprised' });
+    dispatch({ type: 'expression', expression: 'happy' });
     wakeFeedback(true);
   },
-  say: (line, signal) => withBrain((b) => b.say(line, signal)),
+  ringing(on) {
+    ringing = on;
+    const { state, action } = store.get();
+    listener.setBusy(on || state !== 'idle' || action !== null);
+  },
+  say(line, signal) {
+    let said = false;
+    withBrain((b) => (said = b.say(line, signal, 'timer')));
+    return said;
+  },
 });
 let watching = false;
 
@@ -149,7 +159,8 @@ export const assistant = {
   },
   /** Stops speech, movement, any request and the open capture. */
   cancel(): void {
-    alarms.stop();
+    // Going to the background must not dismiss a timer.
+    alarms.stop(AppState.currentState === 'active');
     void body.stop();
     if (brain) withBrain((b) => b.cancel());
     // The brain ignores captures until the next wake.

@@ -112,13 +112,16 @@ export interface AudioOut {
 
 export type BrainState = 'idle' | 'transcribing' | 'thinking' | 'looking' | 'moving' | 'speaking';
 
+/** Why the robot says a line of its own. */
+export type Remark = 'noise' | 'timer';
+
 export type BrainEvents = {
   onState(state: BrainState): void;
   onExpression(expression: Expression): void;
   onTranscript(text: string): void;
-  /** The reply so far. */
   /** A line of the app's own is about to be heard. It is not part of the conversation. */
-  onRemark(line: string): void;
+  onRemark(line: string, about: Remark): void;
+  /** The reply so far. */
   onReply(text: string): void;
   /** The transcript did not contain the wake phrase, so the capture was dropped. */
   onDiscard(transcript: string): void;
@@ -151,10 +154,11 @@ export interface Brain {
   capture(captureId: number, wav: Uint8Array): void;
   sendText(text: string): void;
   /**
-   * Says a line of the app's own, unless the robot is busy or `signal` aborts first. It starts no
+   * Says a line of the app's own, unless the robot is busy or `signal` aborts first, which the
+   * result `false` reports. It starts no
    * conversation, and the next one is told about it.
    */
-  say(line: string, signal: AbortSignal): void;
+  say(line: string, signal: AbortSignal, about?: Remark): boolean;
   /** Stops speech, movement and any request. */
   cancel(): void;
   /** Clears the conversation. */

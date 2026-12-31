@@ -21,12 +21,15 @@ export type AlarmDeps = {
   ready(): boolean;
   /** Rings once. `signal` aborts when the ringing is stopped. */
   chime(signal: AbortSignal): Promise<void>;
-  say(line: string, signal: AbortSignal): void;
+  ringing(on: boolean): void;
+  /** False when the robot cannot speak now. */
+  say(line: string, signal: AbortSignal): boolean;
   now?: () => number;
 };
 
-export function createAlarms({ timers, ready, chime, say, now = Date.now }: AlarmDeps) {
-  let ringing: AbortController | null = null;
+export function createAlarms({ timers, ready, chime, ringing, say, now = Date.now }: AlarmDeps) {
+  let current: AbortController | null = null;
+  let dismissed = false;
   let checking = false;
 
   return {
@@ -38,27 +41,30 @@ export function createAlarms({ timers, ready, chime, say, now = Date.now }: Alar
         await timers.load();
         const due = timers.due();
         if (!due.length || !ready()) return;
-        const line = alarmLine(due, now());
-        // Removed first, so that a restart during the ringing does not repeat it.
-        timers.remove(due.map((t) => t.id));
-        const { signal } = (ringing = new AbortController());
+        const { signal } = (current = new AbortController());
+        dismissed = false;
+        ringing(true);
         try {
           for (let i = 0; i < CHIMES; i++) {
             await chime(signal);
             await pause(CHIME_GAP_MS, signal);
           }
-          say(line, signal);
+          if (!say(alarmLine(due, now()), signal)) return;
         } catch (error) {
           if (!signal.aborted) throw error;
+          if (!dismissed) return;
+        } finally {
+          ringing(false);
         }
+        timers.remove(due.map((t) => t.id));
       } finally {
         checking = false;
       }
     },
-    /** A tap or the wake word. Also stops the line, because it has the same signal. */
-    stop(): void {
-      ringing?.abort();
-      ringing = null;
+    /** `dismiss`: the person stopped it with a tap or the wake word. Also stops the spoken line. */
+    stop(dismiss = true): void {
+      dismissed = dismiss;
+      current?.abort();
     },
   };
 }

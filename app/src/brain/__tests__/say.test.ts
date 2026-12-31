@@ -95,3 +95,12 @@ test('the microphone stopping while it is said ends the speaking state', async (
   await settle();
   expect(states).toEqual(['speaking', 'idle']);
 });
+
+test('tells the model that a timer rang, and reports when it cannot speak', async () => {
+  const s = setup();
+  expect(s.brain.say('Your timer is up.', new AbortController().signal, 'timer')).toBe(true);
+  await settle();
+  s.replies.push(openaiReply('Sure.'));
+  await s.say('ten more minutes');
+  expect(JSON.stringify(s.chats()[0].body.messages)).toContain('a timer or reminder rang and said');
+});

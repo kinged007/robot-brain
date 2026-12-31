@@ -138,6 +138,21 @@ Each message to the language model starts with the phone's local date, time and 
 - With Face and voice, a loud noise after 10 quiet minutes can make the robot say a short fixed line in Bot mode, with the configured voice. A server voice sends that line to its provider.
 - The Lab screen shows the present level, the usual level and the last noise. Use them to check the limits on your phone.
 
+## Tools
+
+**Settings > Tools** switches the ready-made tools. They are on by default.
+
+- **Weather:** Open-Meteo, without a key, free for non-commercial use under CC BY 4.0. Settings shows
+  the attribution. The home place is chosen by name; the app does not ask for the location.
+- **Timers and reminders:** saved in `timers.json` in the app's document folder. They ring only while
+  the app is open, at any hour. A missed one is announced at the next start. A tap or the wake word
+  stops the ringing.
+- **Look things up:** the introduction of a Wikipedia article in the language of the question.
+- **Dice and coin:** random numbers and picks, made on the phone.
+
+The definitions of the tools are sent with every request, about 250 tokens for these four. Your own
+HTTP tools are under **Advanced**.
+
 ## Development
 
 ```bash

@@ -17,7 +17,7 @@ import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { expressionTags, sentenceSplitter, speaker, Voice } from './speech';
 import { END_CONVERSATION, isMemoryTool, runTool, Toolbox, toolbox } from './tools';
-import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, SttConfig } from './types';
+import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, Remark, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
 /** The steps and the time of one command. */
@@ -28,6 +28,9 @@ export const IDLE_RESET_MS = 10 * 60_000;
 export const MAX_HISTORY_CHARS = { anthropic: 100_000, openai: 24_000 };
 /** A photo costs about this many characters' worth of tokens. */
 export const PHOTO_CHARS = 6000;
+
+/** What the model is told about why the robot spoke on its own. */
+const CAUSES: Record<Remark, string> = { noise: 'you heard a noise', timer: 'a timer or reminder rang' };
 
 const INTERRUPTED = '(The user interrupted before you finished.)';
 const ENDED = '(The conversation was ended.)';
@@ -186,7 +189,7 @@ export class RobotBrain implements Brain {
   /** The last command of this conversation and its reply, which stay when the history is dropped. */
   private lastExchange: LastExchange | null = null;
   /** A line that was said outside a conversation, until a conversation has been told. */
-  private said: { line: string; at: number } | null = null;
+  private said: { line: string; about: Remark; at: number } | null = null;
   private saying: AbortController | null = null;
 
   constructor(private deps: BrainDeps) {}
@@ -220,16 +223,16 @@ export class RobotBrain implements Brain {
     this.lastExchange = null;
   }
 
-  say(line: string, cancel: AbortSignal): void {
+  say(line: string, cancel: AbortSignal, about: Remark = 'noise'): boolean {
     const { config } = this;
-    if (!config || cancel.aborted || this.state !== 'idle' || this.turn?.running || this.listening) return;
+    if (!config || cancel.aborted || this.state !== 'idle' || this.turn?.running || this.listening) return false;
     const saying = (this.saying = new AbortController());
     const { signal } = saying;
     const stop = () => saying.abort();
     cancel.addEventListener('abort', stop);
     const start = () => {
-      this.said = { line, at: Date.now() };
-      this.deps.events.onRemark(line);
+      this.said = { line, about, at: Date.now() };
+      this.deps.events.onRemark(line, about);
       this.setState('speaking');
     };
     this.voice(config, signal)
@@ -248,6 +251,7 @@ export class RobotBrain implements Brain {
         this.saying = null;
         this.setState('idle');
       });
+    return true;
   }
 
   sendText(text: string): void {
@@ -490,7 +494,7 @@ export class RobotBrain implements Brain {
       const { said } = this;
       const remark =
         said && Date.now() - said.at < IDLE_RESET_MS
-          ? `[Before this you heard a noise and said "${said.line}" on your own.]\n`
+          ? `[Before this ${CAUSES[said.about]} and said "${said.line}" on your own.]\n`
           : '';
       history.push(chat.user(`${turn.time}\n${earlier}${remark}${note}${turn.command}`));
 

@@ -144,12 +144,13 @@ describe('timers', () => {
     await timers.load();
     timers.add(clock.now + 1000, '');
     clock.now += 1000;
-    const robot = { ready: false, chimes: 0, said: [] as string[] };
+    const robot = { ready: false, speaks: true, chimes: 0, noisy: false, said: [] as string[] };
     const alarms = createAlarms({
       timers,
       ready: () => robot.ready,
       chime: async () => void robot.chimes++,
-      say: (line) => robot.said.push(line),
+      ringing: (on) => (robot.noisy = on),
+      say: (line) => robot.speaks && robot.said.push(line) > 0,
       now: () => clock.now,
     });
     return { alarms, robot, timers };
@@ -171,13 +172,31 @@ describe('timers', () => {
   });
 
   test('stop ringing on a tap or the wake word', async () => {
-    const { alarms, robot } = await alarm();
+    const { alarms, robot, timers } = await alarm();
     robot.ready = true;
     const ringing = alarms.check();
     await jest.advanceTimersByTimeAsync(10);
     alarms.stop();
     await ringing;
-    expect([robot.chimes, robot.said]).toEqual([1, []]);
+    expect([robot.chimes, robot.said, timers.list(), robot.noisy]).toEqual([1, [], [], false]);
+  });
+
+  test('keep a timer that could not be spoken, or that rang while the app went away', async () => {
+    const { alarms, robot, timers } = await alarm();
+    robot.ready = true;
+    robot.speaks = false;
+    const first = alarms.check();
+    expect(robot.noisy).toBe(false);
+    await jest.advanceTimersByTimeAsync(10);
+    expect(robot.noisy).toBe(true);
+    await jest.advanceTimersByTimeAsync(5000);
+    await first;
+    expect(timers.list()).toHaveLength(1);
+    const second = alarms.check();
+    await jest.advanceTimersByTimeAsync(10);
+    alarms.stop(false);
+    await second;
+    expect(timers.list()).toHaveLength(1);
   });
 });
 
