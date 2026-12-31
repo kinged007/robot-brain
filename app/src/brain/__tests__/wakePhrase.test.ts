@@ -44,3 +44,21 @@ test('a short name is not matched by two changed letters', () => {
   expect(afterWakePhrase('Hey box, go', 'hey max')).toBeNull();
   expect(afterWakePhrase('Hey mat, go', 'hey max')).toBe('go');
 });
+
+test.each([
+  ['hey computer', 'Hey computer, turn left', 'turn left'],
+  ['hey computer', 'Hey commuter, turn left', 'turn left'],
+  ['hey computer', 'Computer, turn left', 'turn left'],
+  ['hey computer', 'Hey compute, turn left', 'turn left'],
+  ['hey computer', 'The computer is slow', null],
+  ['hey computer', 'My computer is broken.', null],
+  ['hey computer', 'Hey, come here', null],
+  ['hey computer', 'The computer is slow. Computer, stop', 'stop'],
+  ['hey jarvis', 'Hey Jarvis, turn left', 'turn left'],
+  ['hey jarvis', 'Hey Travis, turn left', 'turn left'],
+  ['hey jarvis', 'Hey Jervis, turn left', 'turn left'],
+  ['hey jarvis', 'Travis is late', null],
+  ['hey jarvis', 'The service is slow', null],
+])('%s: %s', (phrase, transcript, command) => {
+  expect(afterWakePhrase(transcript, phrase)).toBe(command);
+});

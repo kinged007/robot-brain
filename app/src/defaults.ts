@@ -1,27 +1,54 @@
-// Detection defaults. The benchmark's recommended values and encoded keyword lines replace these.
+// Keyword models and detection values. The benchmark's results replace the values.
 
-export const MODEL_FILES = {
-  encoder: 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
-  decoder: 'decoder-epoch-12-avg-2-chunk-16-left-64.onnx',
-  joiner: 'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
-  tokens: 'tokens.txt',
-  vad: 'silero_vad_v5.onnx',
+/** The folder of each model, both in `assets/models` and on the phone, and its files. */
+export const MODELS = {
+  zhen: {
+    encoder: 'encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx',
+    decoder: 'decoder-epoch-13-avg-2-chunk-16-left-64.onnx',
+    joiner: 'joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx',
+    tokens: 'tokens.txt',
+  },
+  gigaspeech: {
+    encoder: 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+    decoder: 'decoder-epoch-12-avg-2-chunk-16-left-64.onnx',
+    joiner: 'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx',
+    tokens: 'tokens.txt',
+  },
 };
 
-/** `line` is the phrase encoded with the keyword model's bpe.model. */
-export const PHRASES = [
-  { label: 'hey robot', line: '▁HE Y ▁RO B O T @HEY_ROBOT' },
-  { label: 'hi robot', line: '▁HI ▁RO B O T @HI_ROBOT' },
-  { label: 'okay robot', line: '▁OKAY ▁RO B O T @OKAY_ROBOT' },
+export type ModelName = keyof typeof MODELS;
+
+export const VAD_FILE = 'silero_vad_v5.onnx';
+
+type Phrase = {
+  label: string;
+  model: ModelName;
+  /** The phrase encoded with the tokens of the model, once for each accepted pronunciation. */
+  lines: string[];
+  score: number;
+  threshold: number;
+  trailingBlanks: number;
+  maxActivePaths: number;
+};
+
+// prettier-ignore
+export const PHRASES: Phrase[] = [
+  { label: 'hey robot', model: 'zhen', lines: ['HH EY1 R OW1 B AA2 T @HEY_ROBOT'], score: 3, threshold: 0.05, trailingBlanks: 0, maxActivePaths: 8 },
+  { label: 'hey computer', model: 'gigaspeech', lines: ['▁HE Y ▁COMP U TER @HEY_COMPUTER'], score: 3, threshold: 0.05, trailingBlanks: 1, maxActivePaths: 8 },
+  { label: 'hey jarvis', model: 'zhen', lines: ['HH EY1 JH AA1 R V AH0 S @HEY_JARVIS'], score: 5, threshold: 0.01, trailingBlanks: 0, maxActivePaths: 8 },
+  { label: 'okay robot', model: 'gigaspeech', lines: ['▁OKAY ▁RO B O T @OKAY_ROBOT'], score: 3, threshold: 0.05, trailingBlanks: 1, maxActivePaths: 8 },
 ];
 
-export const DEFAULT_SETTINGS = {
-  phrase: PHRASES[0].label,
-  threshold: 0.25,
-  score: 1.5,
-  trailingBlanks: 1,
-  chime: false,
-};
+/** The first phrase for a label that does not exist. */
+export const findPhrase = (label?: string) => PHRASES.find((p) => p.label === label) ?? PHRASES[0];
+
+/** The phrase with the detection values that the user can change. */
+export function recommendedSettings(label?: string) {
+  const { label: phrase, threshold, score, trailingBlanks } = findPhrase(label);
+  return { phrase, threshold, score, trailingBlanks };
+}
+
+export const DEFAULT_SETTINGS = { ...recommendedSettings(), chime: false };
 
 export type Settings = typeof DEFAULT_SETTINGS;
 
