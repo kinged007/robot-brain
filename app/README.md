@@ -100,6 +100,8 @@ After a spoken reply the robot keeps listening for a set time (**Keep listening 
 speech without the wake word goes to the speech provider, and the eyes are green rings. There is no
 echo cancellation, so the first 0.4 s after the reply does not start a recording. Telling the robot,
 in any words, to stop or be quiet makes the model call `end_conversation`, which ends this.
+A model that rejects tools is used without them, so it can neither move, look nor end the
+conversation by itself.
 
 In Bot mode, tap to stop the current action and hold to leave. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.

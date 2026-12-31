@@ -38,6 +38,15 @@ const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
 
 const MIN_RETRY_TOKENS = 512;
 
+/** What Ollama, Groq, OpenRouter, vLLM and llama.cpp say when the model cannot be given tools. */
+const NO_TOOLS =
+  /does not support tools\b|`?tool (calling|use)`? is not supported (with|by|for) this model|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja/i;
+
+/** llama.cpp answers 500, and OpenRouter 404. */
+function rejectsTools({ status, detail }: BrainError): boolean {
+  return [400, 404, 500].includes(status!) && NO_TOOLS.test(detail);
+}
+
 /** Whether a shorter conversation could be accepted. */
 function tooMuch({ status, detail }: BrainError): boolean {
   if (status === 429) return overLimit(detail);
@@ -111,6 +120,8 @@ export class RobotBrain implements Brain {
   private unreported = false;
   /** Speech-to-text providers that reject the `prompt` field. */
   private noPrompt = new Set<string>();
+  /** Models that reject tools. */
+  private noTools = new Set<string>();
 
   constructor(private deps: BrainDeps) {}
 
@@ -309,23 +320,25 @@ export class RobotBrain implements Brain {
     this.setState('thinking');
     const server = await abortable(this.server(config.providers, llm.providerId, llm.model), signal);
     const chat = server.provider.schema === 'anthropic' ? anthropic : openai;
-    const system = systemPrompt(config, this.wakePhrase);
-    const tools = toolbox(config);
-
-    // A change to the model, prompt or tools invalidates earlier thinking blocks.
-    const key = JSON.stringify([server.provider.schema, server.provider.baseUrl, llm.model, system, tools.specs]);
-    if (
-      key !== this.conversationKey ||
-      Date.now() - this.lastUsed > IDLE_RESET_MS ||
-      historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema]
-    ) {
-      this.history = [];
-      this.conversationKey = key;
-    }
+    const model = JSON.stringify([server.provider.id, server.provider.baseUrl, llm.model]);
     turn.notes = this.notes;
     this.notes = [];
 
     for (;;) {
+      const usesTools = !this.noTools.has(model);
+      const system = systemPrompt(config, this.wakePhrase, usesTools);
+      const tools: Toolbox = usesTools ? toolbox(config) : { specs: [], http: new Map() };
+      // A change to the model, prompt or tools invalidates earlier thinking blocks.
+      const key = JSON.stringify([server.provider.schema, server.provider.baseUrl, llm.model, system, tools.specs]);
+      if (
+        key !== this.conversationKey ||
+        Date.now() - this.lastUsed > IDLE_RESET_MS ||
+        historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema]
+      ) {
+        this.history = [];
+        this.conversationKey = key;
+      }
+
       const history = this.history;
       turn.history = history;
       turn.start = history.length;
@@ -347,6 +360,16 @@ export class RobotBrain implements Brain {
         history.length = turn.start;
         this.notes = [...turn.notes, ...turn.actions];
         if (!(error instanceof BrainError && error.status)) throw error;
+        if (usesTools && rejectsTools(error)) {
+          this.noTools.add(model);
+          if (config.enabledTools.length || config.httpTools.length) {
+            this.deps.events.onError(
+              `The model "${llm.model}" cannot use tools, so the robot cannot move, look or end the conversation by itself.`,
+            );
+          }
+          this.setState('thinking');
+          continue;
+        }
         if (cannotSee(turn, error)) {
           throw new BrainError(`The model "${llm.model}" cannot look at pictures. Choose a vision model in settings.`);
         }
@@ -395,7 +418,9 @@ export class RobotBrain implements Brain {
             chat.send({ fetch: this.deps.fetch, server, llm, system, tools: tools.specs, history, signal, onText });
           return await waitingForLimit(send, turn.wait, signal);
         } catch (error) {
-          if (!(error instanceof BrainError && error.status) || cannotSee(turn, error)) throw error;
+          if (!(error instanceof BrainError && error.status) || cannotSee(turn, error) || rejectsTools(error)) {
+            throw error;
+          }
           if (turn.start && server.provider.schema === 'openai' && (tooMuch(error) || overTokensPerMinute(error))) {
             // The messages of this turn stay, so what was already done is not done again.
             history.splice(0, turn.start);
