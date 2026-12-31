@@ -16,7 +16,9 @@ for package in platforms/android-37.0 build-tools/37.0.0 ndk/27.1.12297006 cmake
   [ -d "$ANDROID_HOME/$package" ] || die "missing SDK package ${package/\//;}"
 done
 [ -d node_modules ] || die "run npm ci first"
-[ -f assets/models/silero_vad_v5.onnx ] || die "run npm run models first"
+for model in silero_vad_v5.onnx zhen/tokens.txt gigaspeech/tokens.txt; do
+  [ -f "assets/models/$model" ] || die "run npm run models first"
+done
 
 CI=1 npx expo prebuild --platform android --no-install
 
