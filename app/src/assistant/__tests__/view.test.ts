@@ -53,3 +53,14 @@ test('saved exchanges are shown after a restart, and do not replace newer messag
   expect(texts(run(restore))).toEqual([['user', 'hi'], ['assistant', 'Hello.'], ['user', 'bye']]);
   expect(texts(run({ type: 'sent', text: 'now' }, restore))).toEqual([['user', 'now']]);
 });
+
+test('a remark has its own face and caption, and is not listed in Chat', () => {
+  const after = run(
+    { type: 'transcript', text: 'tell me a joke' },
+    { type: 'expression', expression: 'happy' },
+    { type: 'reply', text: 'Here is one!' },
+  );
+  const view = reduce(after, { type: 'remark', text: 'What was that?' });
+  expect(view).toMatchObject({ expression: 'curious', transcript: '', reply: 'What was that?' });
+  expect(view.messages).toBe(after.messages);
+});

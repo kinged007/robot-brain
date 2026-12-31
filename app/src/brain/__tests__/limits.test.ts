@@ -23,12 +23,12 @@ test.each([
   [413, 'Request too large'],
   [422, 'Request too large'],
   [429, `${RATE}tokens per minute (TPM): Limit 8000, Used 0, Requested 9000.`],
-])('runs the command again in a new conversation after status %i: %s', async (status, message) => {
+])('runs the command again with only the latest exchange after status %i: %s', async (status, message) => {
   const s = await withHistory();
   s.replies.push(reject(status, message), openaiReply('Ok.'));
   await s.say('wave');
   expect(messages(s, 1)).toHaveLength(3);
-  expect(messages(s, 2)).toEqual([{ role: 'user', content: 'wave' }]);
+  expect(messages(s, 2).map((m: any) => m.content)).toEqual(['hi', 'Hi.', 'wave']);
   expect(s.errors).toEqual([]);
   expect(s.log).toContain('speak Ok.');
 });
@@ -54,20 +54,20 @@ test('drops the older history when a per-minute token limit cannot be waited out
   const s = await withHistory();
   s.replies.push(reject(429, `${RATE}tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000.`), openaiReply('Ok.'));
   await s.say('wave');
-  expect(messages(s, 2)).toEqual([{ role: 'user', content: 'wave' }]);
+  expect(messages(s, 2).map((m: any) => m.content)).toEqual(['hi', 'Hi.', 'wave']);
   expect(s.errors).toEqual([]);
 });
 
-test('retries only once, and not without history', async () => {
+test('retries without the older history and then without the latest exchange, and not without history', async () => {
   const s = setup();
   s.replies.push(reject(413));
   await s.say('wave');
   expect(s.chats()).toHaveLength(1);
 
-  s.replies.push(openaiReply('Hi.'), reject(413), reject(413));
+  s.replies.push(openaiReply('Hi.'), reject(413), reject(413), reject(413));
   await s.say('hi');
   await s.say('wave');
-  expect(s.chats()).toHaveLength(4);
+  expect(s.chats()).toHaveLength(5);
   expect(s.errors).toHaveLength(2);
 });
 
@@ -77,6 +77,8 @@ test('a movement done before the retry stays in the messages and is not repeated
   await s.say('come here');
   expect(s.deps.body.move).toHaveBeenCalledTimes(1);
   expect(messages(s, 3)).toMatchObject([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'Hi.' },
     { role: 'user', content: 'come here' },
     { role: 'assistant', tool_calls: [{ id: 'c0' }] },
     { role: 'tool', content: 'Moved 30 cm' },

@@ -27,6 +27,7 @@ export type ViewEvent =
   | { type: 'sent'; text: string }
   | { type: 'transcript'; text: string }
   | { type: 'reply'; text: string }
+  | { type: 'remark'; text: string; about?: 'noise' | 'timer' }
   | { type: 'error'; message: string | null }
   | { type: 'action'; action: string | null }
   | { type: 'forget' }
@@ -94,6 +95,9 @@ export function reduce(view: View, event: ViewEvent): View {
     }
     case 'reply':
       return { ...view, messages: put(view.messages, 'assistant', event.text), reply: event.text };
+    case 'remark':
+      // Not listed in Chat: nobody started a conversation.
+      return { ...view, expression: event.about === 'timer' ? 'happy' : 'curious', transcript: '', reply: event.text };
     case 'error':
       return { ...view, error: event.message };
     case 'action':

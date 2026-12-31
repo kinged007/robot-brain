@@ -8,6 +8,8 @@ import type {
   SttConfig,
   TtsConfig,
 } from '../brain/types';
+import { parseHome } from './home';
+import { DEFAULT_HOME } from '../brain/homeConfig';
 import { isHttpUrl } from './url';
 
 export type DeviceSettings = {
@@ -20,12 +22,16 @@ export type DeviceSettings = {
   eyeColor: string;
   /** How long nothing happens before the robot falls asleep in Bot mode. Zero is never. */
   sleepAfterMinutes: number;
+  /** What the robot does about noises and voices around it. */
+  sounds: SoundReactions;
   setupDone: boolean;
 };
 
 export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 
 export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look'];
+export const SOUND_REACTIONS = ['off', 'face', 'voice'] as const;
+export type SoundReactions = (typeof SOUND_REACTIONS)[number];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
 export const SLEEP_AFTER_MINUTES = [0, 1, 5, 15, 30];
@@ -63,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     personality: 'You are a friendly small robot. Answer briefly, in words that sound natural aloud.',
     enabledTools: BUILT_IN_TOOLS,
     httpTools: [],
+    home: DEFAULT_HOME,
     discardWithoutPhrase: true,
     memory: true,
   },
@@ -73,6 +80,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     followUpSeconds: 10,
     eyeColor: EYE_COLORS[0].value,
     sleepAfterMinutes: 5,
+    sounds: 'voice',
     setupDone: false,
   },
 };
@@ -187,6 +195,7 @@ export function parseSettings(value: unknown): AppSettings {
         ? BUILT_IN_TOOLS.filter((tool) => (brain.enabledTools as unknown[]).includes(tool))
         : defaults.brain.enabledTools,
       httpTools: parseList(brain.httpTools, parseTool),
+      home: parseHome(brain.home),
       discardWithoutPhrase: bool(
         brain.discardWithoutPhrase,
         defaults.brain.discardWithoutPhrase,
@@ -207,6 +216,7 @@ export function parseSettings(value: unknown): AppSettings {
       sleepAfterMinutes:
         SLEEP_AFTER_MINUTES.find((m) => m === device.sleepAfterMinutes) ??
         defaults.device.sleepAfterMinutes,
+      sounds: SOUND_REACTIONS.find((s) => s === device.sounds) ?? defaults.device.sounds,
       setupDone: bool(device.setupDone, defaults.device.setupDone),
     },
   };

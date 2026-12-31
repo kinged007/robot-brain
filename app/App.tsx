@@ -40,6 +40,13 @@ export default function App() {
     if (loaded) assistant.configure(brain, phrase, device.followUpSeconds);
   }, [brain, phrase, device.followUpSeconds, loaded]);
 
+  const reactsToSounds = loaded && device.sounds !== 'off';
+  useEffect(() => listener.reactToSounds(reactsToSounds), [reactsToSounds]);
+  const remarks = screen === 'bot' && loaded && device.sounds === 'voice';
+  useEffect(() => {
+    if (remarks) return listener.onRemark(assistant.remark);
+  }, [remarks]);
+
   // Lab tests the wake word only, so it does not send anything to the brain.
   const talking = screen === 'bot' || screen === 'chat';
   useEffect(() => {
@@ -56,7 +63,7 @@ export default function App() {
   }, [talking]);
 
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider onTouchStart={listener.touched}>
       <StatusBar style="light" hidden={screen === 'bot'} />
       {screen === 'bot' && <BotScreen snapshot={snapshot} onExit={toLab} />}
       {screen === 'chat' && <ChatScreen followUp={snapshot.followUp} onExit={toLab} />}

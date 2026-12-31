@@ -131,6 +131,34 @@ setting. The poses and the behaviour are plain TypeScript in `src/ui/eyes`.
 In Bot mode, tap to stop the current action and hold to leave. A tap on a sleeping robot only wakes it. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.
 
+## Date and time
+
+Each message to the language model starts with the phone's local date, time and time zone. Chat, the captions and the saved exchanges leave it out.
+
+## Sounds around the robot
+
+`src/core/surroundings.ts` uses the sound level and the voice detector's result to notice sudden noises and people talking. It runs on the phone, keeps only levels in memory, and never starts a recording, a photo or a request to the language model or speech to text.
+
+- "React to sounds" under Bot mode in Settings: Off, Face only, or Face and voice (the default).
+- A noise is a rise of 12 dB above the usual level of the room, and a loud one 22 dB and at least -30 dBFS. At most one in 20 seconds.
+- With Face and voice, a loud noise after 10 quiet minutes can make the robot say a short fixed line in Bot mode, with the configured voice. A server voice sends that line to its provider.
+- The Lab screen shows the present level, the usual level and the last noise. Use them to check the limits on your phone.
+
+## Tools
+
+**Settings > Tools** switches the ready-made tools. They are on by default.
+
+- **Weather:** Open-Meteo, without a key, free for non-commercial use under CC BY 4.0. Settings shows
+  the attribution. The home place is chosen by name; the app does not ask for the location.
+- **Timers and reminders:** saved in `timers.json` in the app's document folder. They ring only while
+  the app is open, at any hour. A missed one is announced at the next start. A tap or the wake word
+  stops the ringing.
+- **Look things up:** the introduction of a Wikipedia article in the language of the question.
+- **Dice and coin:** random numbers and picks, made on the phone.
+
+The definitions of the tools are sent with every request, about 250 tokens for these four. Your own
+HTTP tools are under **Advanced**.
+
 ## Development
 
 ```bash
