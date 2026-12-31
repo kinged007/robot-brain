@@ -333,7 +333,7 @@ export class RobotBrain implements Brain {
       if (
         key !== this.conversationKey ||
         Date.now() - this.lastUsed > IDLE_RESET_MS ||
-        historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema]
+        historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema === 'anthropic' ? 'anthropic' : 'openai']
       ) {
         this.history = [];
         this.conversationKey = key;

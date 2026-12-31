@@ -8,6 +8,7 @@ import {
   AppSettings,
   DEFAULT_SETTINGS,
   DeviceSettings,
+  fitToSchema,
   parseSettings,
   removeProvider,
   serializeSettings,
@@ -86,9 +87,11 @@ export function getApiKey(providerId: string): Promise<string | null> {
 export async function saveProvider(provider: Provider, key?: string): Promise<void> {
   if (key) await SecureStore.setItemAsync(keyName(provider.id), key);
   else if (key === '') await SecureStore.deleteItemAsync(keyName(provider.id));
-  const { providers } = store.get().brain;
+  const { brain } = store.get();
+  const { providers } = brain;
   const exists = providers.some((p) => p.id === provider.id);
   updateBrain({
+    ...fitToSchema(brain, provider),
     providers: exists
       ? providers.map((p) => (p.id === provider.id ? provider : p))
       : [...providers, provider],

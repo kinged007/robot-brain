@@ -75,6 +75,19 @@ export const PRESETS: Preset[] = [
     ),
   },
   {
+    label: 'ElevenLabs',
+    name: 'ElevenLabs',
+    schema: 'elevenlabs',
+    baseUrl: 'https://api.elevenlabs.io',
+    note: 'Text to speech only.',
+    info: 'ElevenLabs has a free plan. It cannot use voices from the Voice Library.',
+    guide: keyGuide(
+      'https://elevenlabs.io/app/developers/api-keys',
+      /^sk_\w{20,}$/,
+      'Press "Create Key" and allow Text to Speech, Voices and Models.',
+    ),
+  },
+  {
     label: 'Home server (Ollama)',
     name: 'Home server',
     schema: 'openai',
@@ -86,7 +99,7 @@ export const PRESETS: Preset[] = [
     name: 'Gateway',
     schema: 'openai',
     baseUrl: '',
-    note: 'OpenAI schema: include the version path, such as /v1. Anthropic schema: the host only.',
+    note: 'OpenAI schema: include the version path, such as /v1. Anthropic and ElevenLabs schemas: the host only.',
   },
 ];
 

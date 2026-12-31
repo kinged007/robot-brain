@@ -2,7 +2,8 @@ import * as Speech from 'expo-speech';
 import { useState } from 'react';
 import { Text } from 'react-native';
 
-import { fetchModels } from '../assistant/listModels';
+import { fetchElevenLabsModels, fetchElevenLabsVoices, fetchModels } from '../assistant/listModels';
+import { ELEVENLABS_MODEL } from '../brain';
 import type { LlmConfig, Provider, Schema } from '../brain/types';
 import { defaultMaxTokens, EFFORTS, nextMaxTokens } from '../settings/model';
 import { ANTHROPIC_HINT, ANTHROPIC_MODEL } from '../settings/presets';
@@ -176,6 +177,7 @@ function TtsSection({ providers }: { providers: Provider[] }) {
       : { providerId: NONE, model: '', voice: '', deviceVoice: tts.voice ?? '' };
   });
   const provider = providers.find((p) => p.id === draft.providerId);
+  const elevenLabs = provider?.schema === 'elevenlabs';
 
   const change = (changes: Partial<typeof draft>) => {
     const next = { ...draft, ...changes };
@@ -191,6 +193,17 @@ function TtsSection({ providers }: { providers: Provider[] }) {
     });
   };
 
+  const select = (providerId: string) => {
+    if (providerId === draft.providerId) return;
+    const toElevenLabs = providers.find((p) => p.id === providerId)?.schema === 'elevenlabs';
+    change({
+      providerId,
+      model: toElevenLabs ? ELEVENLABS_MODEL : '',
+      // An ElevenLabs voice id means nothing to another server, and the reverse.
+      ...((elevenLabs || toElevenLabs) && { voice: '' }),
+    });
+  };
+
   return (
     <>
       <Text style={styles.heading}>Text to speech</Text>
@@ -198,7 +211,7 @@ function TtsSection({ providers }: { providers: Provider[] }) {
         providers={providers}
         value={draft.providerId}
         none="Device voice"
-        onSelect={(providerId) => providerId !== draft.providerId && change({ providerId, model: '' })}
+        onSelect={select}
       />
       {provider ? (
         <>
@@ -207,9 +220,23 @@ function TtsSection({ providers }: { providers: Provider[] }) {
             label="Model"
             value={draft.model}
             onChange={(model) => change({ model })}
-            load={() => fetchModels(provider, undefined, 'tts')}
+            named={elevenLabs}
+            load={() =>
+              elevenLabs ? fetchElevenLabsModels(provider) : fetchModels(provider, undefined, 'tts')
+            }
           />
-          <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
+          {elevenLabs ? (
+            <Picker
+              key={`voice-${provider.id}`}
+              label="Voice"
+              value={draft.voice}
+              onChange={(voice) => change({ voice })}
+              named
+              load={() => fetchElevenLabsVoices(provider)}
+            />
+          ) : (
+            <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
+          )}
           {!(draft.model.trim() && draft.voice.trim()) && (
             <Text style={styles.detail}>The device voice is used until model and voice are set.</Text>
           )}
@@ -228,13 +255,12 @@ function TtsSection({ providers }: { providers: Provider[] }) {
 
 export function ModelChoices() {
   const { providers } = useSettings().brain;
-  // The Anthropic API has no speech endpoints.
-  const speech = providers.filter((p) => p.schema === 'openai');
+  // The Anthropic API has no speech endpoints, and ElevenLabs is used for text to speech only.
   return (
     <>
-      <LlmSection providers={providers} />
-      <SttSection providers={speech} />
-      <TtsSection providers={speech} />
+      <LlmSection providers={providers.filter((p) => p.schema !== 'elevenlabs')} />
+      <SttSection providers={providers.filter((p) => p.schema === 'openai')} />
+      <TtsSection providers={providers.filter((p) => p.schema !== 'anthropic')} />
     </>
   );
 }
