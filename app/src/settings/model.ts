@@ -8,6 +8,8 @@ import type {
   SttConfig,
   TtsConfig,
 } from '../brain/types';
+import { parseHome } from './home';
+import { DEFAULT_HOME } from '../brain/homeConfig';
 import { isHttpUrl } from './url';
 
 export type DeviceSettings = {
@@ -67,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     personality: 'You are a friendly small robot. Answer briefly, in words that sound natural aloud.',
     enabledTools: BUILT_IN_TOOLS,
     httpTools: [],
+    home: DEFAULT_HOME,
     discardWithoutPhrase: true,
     memory: true,
   },
@@ -192,6 +195,7 @@ export function parseSettings(value: unknown): AppSettings {
         ? BUILT_IN_TOOLS.filter((tool) => (brain.enabledTools as unknown[]).includes(tool))
         : defaults.brain.enabledTools,
       httpTools: parseList(brain.httpTools, parseTool),
+      home: parseHome(brain.home),
       discardWithoutPhrase: bool(
         brain.discardWithoutPhrase,
         defaults.brain.discardWithoutPhrase,

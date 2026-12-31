@@ -1,4 +1,6 @@
 import type { ToolCall, ToolResult, ToolSpec } from './chat';
+import type { HomeConfig } from './homeConfig';
+import { homeSpecs, isHomeTool, runHomeTool } from './homeTools';
 import { abortable, abortError, deadline, redact } from './http';
 import type { BrainConfig, BrainDeps, BrainState, HttpTool } from './types';
 
@@ -51,11 +53,12 @@ export const MEMORY_TOOLS: ToolSpec[] = [
 ];
 export const isMemoryTool = (name: string) => MEMORY_TOOLS.some((tool) => tool.name === name);
 
-export type Toolbox = { specs: ToolSpec[]; http: Map<string, HttpTool> };
+export type Toolbox = { specs: ToolSpec[]; http: Map<string, HttpTool>; home?: HomeConfig };
 
-export function toolbox({ enabledTools, httpTools }: BrainConfig, remembers: boolean): Toolbox {
+export function toolbox({ enabledTools, httpTools, home }: BrainConfig, remembers: boolean): Toolbox {
   const specs = [
     ...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean),
+    ...homeSpecs(home),
     ...(remembers ? MEMORY_TOOLS : []),
     END_CONVERSATION,
   ];
@@ -64,7 +67,7 @@ export function toolbox({ enabledTools, httpTools }: BrainConfig, remembers: boo
     // One invalid or repeated name makes a server reject the whole request.
     const base = tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'tool';
     let name = base;
-    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || isMemoryTool(name) || http.has(name); n++) name = `${base}_${n}`;
+    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || isMemoryTool(name) || isHomeTool(name) || http.has(name); n++) name = `${base}_${n}`;
     http.set(name, tool);
     specs.push({
       name,
@@ -72,7 +75,7 @@ export function toolbox({ enabledTools, httpTools }: BrainConfig, remembers: boo
       parameters: { properties: {}, ...tool.parameters, type: 'object' },
     });
   }
-  return { specs, http };
+  return { specs, http, home };
 }
 
 export type ToolContext = {
@@ -108,6 +111,10 @@ async function run(
 
   const http = toolbox.http.get(name);
   if (http) return callHttp(deps.fetch, http, toolbox, name, input, signal, actions);
+  if (isHomeTool(name)) {
+    const context = { fetch: deps.fetch, timers: deps.timers, home: toolbox.home!, signal, actions };
+    return { content: await runHomeTool(name, input, context) };
+  }
 
   switch (name) {
     case 'remember':

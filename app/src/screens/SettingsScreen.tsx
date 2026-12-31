@@ -4,7 +4,6 @@ import { Pressable, StyleSheet, Text } from 'react-native';
 import type { HttpTool, Provider } from '../brain/types';
 import type { Settings } from '../defaults';
 import {
-  BUILT_IN_TOOLS,
   EYE_COLORS,
   FOLLOW_UP_SECONDS,
   SLEEP_AFTER_MINUTES,
@@ -15,6 +14,7 @@ import { MemoryScreen } from './MemoryScreen';
 import { ModelChoices } from './ModelChoices';
 import { ProviderForm } from './ProviderForm';
 import { ToolForm } from './ToolForm';
+import { ToolSettings } from './ToolSettings';
 import { WakeSettings } from './WakeSettings';
 
 const BRIGHTNESS = [0.05, 0.2, 0.5, 1];
@@ -85,29 +85,9 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
         onChange={(discardWithoutPhrase) => updateBrain({ discardWithoutPhrase })}
       />
 
-      <Text style={styles.heading}>Built-in tools</Text>
-      {BUILT_IN_TOOLS.map((tool) => (
-        <Toggle
-          key={tool}
-          label={tool}
-          value={brain.enabledTools.includes(tool)}
-          onChange={(enabled) =>
-            updateBrain({
-              enabledTools: BUILT_IN_TOOLS.filter((other) =>
-                other === tool ? enabled : brain.enabledTools.includes(other),
-              ),
-            })
-          }
-        />
-      ))}
-
-      <Text style={styles.heading}>HTTP tools</Text>
-      <Row>
-        {brain.httpTools.map((tool) => (
-          <Button key={tool.id} label={tool.name} onPress={() => setEditing({ kind: 'tool', tool })} />
-        ))}
-        <Button label="Add tool" onPress={() => setEditing({ kind: 'tool' })} />
-      </Row>
+      <ToolSettings
+        onHttpTool={(id) => setEditing({ kind: 'tool', tool: brain.httpTools.find((t) => t.id === id) })}
+      />
 
       <Text style={styles.heading}>Keep listening after a reply</Text>
       <Chips

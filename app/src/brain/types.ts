@@ -1,6 +1,8 @@
 /** Contract between the brain (plain TypeScript), the device layer and the settings screens. */
 
+import type { HomeConfig } from './homeConfig';
 import type { Memory } from './memory';
+import type { Timers } from './timers';
 
 export type Schema = 'openai' | 'anthropic' | 'elevenlabs' | 'deepgram';
 
@@ -60,6 +62,7 @@ export type BrainConfig = {
   httpTools: HttpTool[];
   /** Drop a capture whose transcript does not contain the wake phrase. */
   discardWithoutPhrase: boolean;
+  home: HomeConfig;
   /** Save facts and exchanges, and send them. */
   memory: boolean;
 };
@@ -130,6 +133,7 @@ export type BrainDeps = {
   body: Body;
   audioOut: AudioOut;
   events: BrainEvents;
+  timers?: Timers;
   /** Absent: nothing is remembered. */
   memory?: Memory;
 };

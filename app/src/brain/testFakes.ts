@@ -1,4 +1,5 @@
 import { createBrain } from '.';
+import { DEFAULT_HOME } from './homeConfig';
 import type { Memory } from './memory';
 import type { Brain, BrainConfig, BrainDeps, BrainState, Provider } from './types';
 
@@ -21,6 +22,7 @@ export function config(patch: Partial<BrainConfig> = {}): BrainConfig {
     personality: 'Be cheerful.',
     enabledTools: ['move', 'turn', 'stop', 'look'],
     httpTools: [],
+    home: { ...DEFAULT_HOME, weather: false, timers: false, lookUp: false, dice: false },
     discardWithoutPhrase: true,
     memory: false,
     ...patch,

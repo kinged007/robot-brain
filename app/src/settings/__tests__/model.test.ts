@@ -9,6 +9,7 @@ import {
   removeProvider,
   serializeSettings,
 } from '../model';
+import { DEFAULT_HOME } from '../../brain/homeConfig';
 
 const provider = { id: 'p1', name: 'Home', schema: 'openai', baseUrl: 'http://nas:11434/v1' } as const;
 const tool = {
@@ -30,6 +31,12 @@ const settings: AppSettings = {
     personality: 'Be brief.',
     enabledTools: ['move', 'look'],
     httpTools: [tool],
+    home: {
+      ...DEFAULT_HOME,
+      dice: false,
+      units: 'metric',
+      place: { name: 'Paris', latitude: 48.85, longitude: 2.35, country: 'FR' },
+    },
     discardWithoutPhrase: false,
     memory: false,
   },
@@ -183,4 +190,13 @@ test('Deepgram model improvement is off unless it was switched on', () => {
   expect(load(tts)).toEqual(tts);
   expect(load({ ...tts, modelImprovement: 'yes' })).toEqual(tts);
   expect(load({ ...tts, modelImprovement: true })).toEqual({ ...tts, modelImprovement: true });
+});
+
+test('settings from before the ready-made tools get them switched on, and keep the rest', () => {
+  const old = stored();
+  delete old.brain.home;
+  const { brain } = parseSettings(old);
+  expect(brain.home).toEqual(DEFAULT_HOME);
+  expect(brain.enabledTools).toEqual(['move', 'look']);
+  expect(brain.httpTools).toHaveLength(1);
 });

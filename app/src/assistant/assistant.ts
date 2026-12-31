@@ -1,16 +1,21 @@
 import { fetch } from 'expo/fetch';
 import { useSyncExternalStore } from 'react';
 
+import { AppState } from 'react-native';
+
 import { Brain, BrainConfig, createBrain } from '../brain';
+import { createAlarms } from '../brain/alarms';
 import { createAudioOut } from '../device/audioOut';
 import { createSimulatedBody } from '../device/body';
 import { camera } from '../device/camera';
 import { createRemarks } from '../core/surroundings';
+import { wakeFeedback } from '../listener/feedback';
 import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
 import { gateAudioOut } from './gatedAudioOut';
 import { memory } from './memory';
+import { timers } from './timers';
 import { INITIAL_VIEW, reduce, ViewEvent } from './view';
 
 const ERROR_MS = 6000;
@@ -49,6 +54,7 @@ function create(): Brain {
     getApiKey,
     camera,
     memory,
+    timers,
     body,
     audioOut,
     events: {
@@ -86,6 +92,26 @@ function withBrain(call: (brain: Brain) => void): void {
   }
 }
 
+const alarms = createAlarms({
+  timers,
+  ready: () => {
+    const { state, action } = store.get();
+    const idle = state === 'idle' && action === null && !listener.getSnapshot().capturing;
+    return idle && AppState.currentState === 'active';
+  },
+  async chime(signal) {
+    await listener.readyForPlayback(signal);
+    if (signal.aborted) return;
+    listener.closeFollowUp();
+    // So that the robot does not take its own chime for a noise around it.
+    listener.touched();
+    dispatch({ type: 'expression', expression: 'surprised' });
+    wakeFeedback(true);
+  },
+  say: (line, signal) => withBrain((b) => b.say(line, signal)),
+});
+let watching = false;
+
 export const assistant = {
   configure(brainConfig: BrainConfig, wakePhrase: string, followUp: number): void {
     followUpSeconds = followUp;
@@ -95,9 +121,14 @@ export const assistant = {
       void memory.load().then(() => dispatch({ type: 'restore', exchanges: memory.get().exchanges }));
     }
     if (brain) withBrain((b) => b.configure(brainConfig, wakePhrase));
+    if (!watching) {
+      watching = true;
+      setInterval(() => void alarms.check(), 1000);
+    }
   },
   wake(captureId: number, followUp = false): void {
     unheard = followUp;
+    if (!followUp) alarms.stop();
     if (!followUp) dispatch({ type: 'wake' });
     withBrain((b) => b.wake(captureId, followUp));
   },
@@ -117,6 +148,7 @@ export const assistant = {
   },
   /** Stops speech, movement, any request and the open capture. */
   cancel(): void {
+    alarms.stop();
     void body.stop();
     if (brain) withBrain((b) => b.cancel());
     // The brain ignores captures until the next wake.
