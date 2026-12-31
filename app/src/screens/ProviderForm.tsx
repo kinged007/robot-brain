@@ -8,6 +8,7 @@ import { Preset, PRESETS } from '../settings/presets';
 import { deleteProvider, getSettings, saveProvider } from '../settings/store';
 import { isHttpUrl, isInsecureUrl } from '../settings/url';
 import { Button, Chips, Field, Row, styles } from '../ui/components';
+import { GuidedConnect } from './GuidedConnect';
 
 export function InsecureWarning({ url }: { url: string }) {
   if (!isInsecureUrl(url)) return null;
@@ -27,6 +28,7 @@ export function ProviderForm({ provider, onDone }: { provider?: Provider; onDone
   const [key, setKey] = useState('');
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
+  const [guided, setGuided] = useState<Preset | null>(null);
 
   const draft: Provider = {
     id,
@@ -86,12 +88,26 @@ export function ProviderForm({ provider, onDone }: { provider?: Provider; onDone
     );
   };
 
+  if (guided) {
+    return (
+      <GuidedConnect
+        key={guided.label}
+        preset={guided}
+        onDone={onDone}
+        onManual={() => {
+          apply(guided);
+          setGuided(null);
+        }}
+      />
+    );
+  }
+
   return (
     <>
       {!provider && (
         <Row>
           {PRESETS.map((preset) => (
-            <Button key={preset.label} label={preset.label} onPress={() => apply(preset)} />
+            <Button key={preset.label} label={preset.label} onPress={() => (preset.guide ? setGuided(preset) : apply(preset))} />
           ))}
         </Row>
       )}

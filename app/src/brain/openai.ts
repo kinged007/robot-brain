@@ -2,7 +2,8 @@ import { ChatSchema, LLM_TIMEOUT_MS, parseArguments, ToolCall } from './chat';
 import { authHeaders, BrainError, endpoint, exchange, serverDetail } from './http';
 import { readEvents } from './sse';
 
-type Pending = { id: string; name: string; arguments: string };
+/** `extra` is Gemini's thought signature, which it requires back with the call. */
+type Pending = { id: string; name: string; arguments: string; extra?: unknown };
 
 /** Vision servers limit the photos in one request. */
 const MAX_PHOTOS = 2;
@@ -120,6 +121,7 @@ export const openai: ChatSchema = {
             pending.push(call);
           }
           call.id ||= part.id ?? '';
+          call.extra ??= part.extra_content;
           call.name ||= part.function?.name ?? '';
           const args = part.function?.arguments;
           if (args) call.arguments += typeof args === 'string' ? args : JSON.stringify(args);
@@ -135,6 +137,7 @@ export const openai: ChatSchema = {
         id: c.id,
         type: 'function',
         function: { name: c.name, arguments: parseArguments(c.arguments) ? c.arguments || '{}' : '{}' },
+        ...(c.extra ? { extra_content: c.extra } : {}),
       }));
       const stop =
         finish === 'content_filter' ? 'refusal' : finish === 'length' ? 'length' : calls.length ? 'tools' : 'done';

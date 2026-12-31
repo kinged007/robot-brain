@@ -64,3 +64,13 @@ test('listModels explains a wrong key and a wrong address', async () => {
   await expect(listModels(OPENAI, 'k', async () => json({}, 401), signal)).rejects.toThrow('refused the API key');
   await expect(listModels(OPENAI, null, async () => json({}), signal)).rejects.toThrow('sent no model list');
 });
+
+test('checks an OpenRouter key on its own, and lists the speech models too', async () => {
+  const provider = { ...OPENAI, baseUrl: 'https://openrouter.ai/api/v1' };
+  const fetcher = jest.fn(async (url: string) => json({ data: [{ id: url }] }));
+  await expect(listModels(provider, 'k', fetcher as never, signal)).resolves.toEqual([
+    'https://openrouter.ai/api/v1/models?output_modalities=all',
+  ]);
+  expect(fetcher.mock.calls[0][0]).toBe('https://openrouter.ai/api/v1/key');
+  await expect(listModels(provider, 'bad', async () => json({}, 401), signal)).rejects.toThrow('refused the API key');
+});
