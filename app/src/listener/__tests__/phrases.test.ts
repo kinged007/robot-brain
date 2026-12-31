@@ -79,11 +79,11 @@ test('every model file is copied into the folder of its model', async () => {
 });
 
 test.each([
-  ['hey robot', 'zhen', 3, 0.05, 0],
-  ['hey computer', 'gigaspeech', 3, 0.05, 1],
-  ['hey jarvis', 'zhen', 5, 0.01, 0],
-  ['okay robot', 'gigaspeech', 3, 0.05, 1],
-] as const)('%s uses its model and values', async (label, model, score, threshold, blanks) => {
+  ['hey robot', 'zhen', 3, 0.05, 0, 8],
+  ['hey computer', 'gigaspeech', 3, 0.05, 1, 8],
+  ['hey jarvis', 'zhen', 5, 0.01, 0, 8],
+  ['okay robot', 'gigaspeech', 3, 0.05, 1, 16],
+] as const)('%s uses its model and values', async (label, model, score, threshold, blanks, paths) => {
   await recognizer.initSpotter({ ...recommendedSettings(label), chime: false });
   expect(mockInit).toHaveBeenCalledWith({
     modelDir: `doc/models/${model}`,
@@ -92,7 +92,7 @@ test.each([
     keywordsScore: score,
     keywordsThreshold: threshold,
     numTrailingBlanks: blanks,
-    maxActivePaths: 8,
+    maxActivePaths: paths,
     numThreads: 1,
   });
   const keyword = label.toUpperCase().replace(' ', '_');
@@ -123,6 +123,12 @@ test('changed values saved by this version are kept', async () => {
   await expect(load()).resolves.toEqual({ settings, counts });
 });
 
+test('saved settings without the matches tracked keep their values', async () => {
+  const { maxActivePaths, ...saved } = { ...recommendedSettings('okay robot'), threshold: 0.2, chime: true };
+  mockState.saved = JSON.stringify({ version: 2, settings: saved, counts });
+  await expect(load()).resolves.toEqual({ settings: { ...saved, maxActivePaths }, counts });
+});
+
 test('the phrase changes model while listening, and the values can be reset', async () => {
   const stream = { start: jest.fn(async () => {}), stop: jest.fn() };
   const detach = listener.attach(stream as never);
@@ -135,9 +141,14 @@ test('the phrase changes model while listening, and the values can be reset', as
   listener.applySettings({ threshold: 0.4 });
   await settle();
   expect(mockInit.mock.lastCall![0].keywordsThreshold).toBe(0.4);
+  mockInit.mockClear();
+  listener.applySettings({ maxActivePaths: 12 });
+  await settle();
+  expect(mockInit).toHaveBeenCalledTimes(1);
+  expect(mockInit.mock.lastCall![0].maxActivePaths).toBe(12);
   listener.applySettings(recommendedSettings('hey computer'));
   await settle();
-  expect(mockInit.mock.lastCall![0].keywordsThreshold).toBe(0.05);
+  expect(mockInit.mock.lastCall![0]).toMatchObject({ keywordsThreshold: 0.05, maxActivePaths: 8 });
   expect(JSON.parse(mockState.saved!)).toMatchObject({ version: 2, settings: { phrase: 'hey computer' } });
   expect(stream.stop).not.toHaveBeenCalled();
   detach();
