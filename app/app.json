@@ -67,7 +67,8 @@
           }
         }
       ],
-      "./plugins/withoutMlKit"
+      "./plugins/withoutMlKit",
+      "expo-web-browser"
     ]
   }
 }

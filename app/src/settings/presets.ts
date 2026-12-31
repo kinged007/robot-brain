@@ -1,21 +1,35 @@
 import type { Provider } from '../brain/types';
 
-export type Preset = Omit<Provider, 'id'> & { label: string; note: string };
+export type KeyGuide = { kind: 'key'; keyUrl: string; keyFormat: RegExp; steps: string[] };
+
+/** How the app leads the user through connecting. Without it, the form is shown. */
+export type Guide = KeyGuide | { kind: 'openrouter' };
+
+export type Preset = Omit<Provider, 'id'> & {
+  label: string;
+  note: string;
+  info?: string;
+  guide?: Guide;
+};
+
+const BILLING = 'An API key is billed separately from a ChatGPT or Claude subscription.';
+
+const keyGuide = (keyUrl: string, keyFormat: RegExp, create: string): KeyGuide => ({
+  kind: 'key',
+  keyUrl,
+  keyFormat,
+  steps: ['Open the key page and sign in.', create, 'Copy the key, then close the page.'],
+});
 
 export const PRESETS: Preset[] = [
   {
-    label: 'Anthropic',
-    name: 'Anthropic',
-    schema: 'anthropic',
-    baseUrl: 'https://api.anthropic.com',
-    note: 'Language model only.',
-  },
-  {
-    label: 'OpenAI',
-    name: 'OpenAI',
+    label: 'OpenRouter',
+    name: 'OpenRouter',
     schema: 'openai',
-    baseUrl: 'https://api.openai.com/v1',
-    note: 'Language model, speech to text and text to speech.',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    note: 'Language model and speech to text. Text to speech works with models that return WAV.',
+    info: 'One account for models from many companies.',
+    guide: { kind: 'openrouter' },
   },
   {
     label: 'Groq',
@@ -23,6 +37,42 @@ export const PRESETS: Preset[] = [
     schema: 'openai',
     baseUrl: 'https://api.groq.com/openai/v1',
     note: 'Language model, speech to text and text to speech.',
+    info: 'Groq has a free tier.',
+    guide: keyGuide('https://console.groq.com/keys', /^gsk_[\w-]{20,}$/, 'Press "Create API Key".'),
+  },
+  {
+    label: 'OpenAI',
+    name: 'OpenAI',
+    schema: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    note: 'Language model, speech to text and text to speech.',
+    info: BILLING,
+    guide: keyGuide(
+      'https://platform.openai.com/api-keys',
+      /^sk-(?!ant-|or-)[\w-]{20,}$/,
+      'Press "Create new secret key".',
+    ),
+  },
+  {
+    label: 'Anthropic',
+    name: 'Anthropic',
+    schema: 'anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    note: 'Language model only.',
+    info: BILLING,
+    guide: keyGuide('https://platform.claude.com/keys/api-keys', /^sk-ant-[\w-]{20,}$/, 'Press "Create Key".'),
+  },
+  {
+    label: 'Google Gemini',
+    name: 'Gemini',
+    schema: 'openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    note: 'Language model only.',
+    guide: keyGuide(
+      'https://aistudio.google.com/apikey',
+      /^(AIza[\w-]{30,}|AQ\.[\w.-]{20,})$/,
+      'Press "Create API key".',
+    ),
   },
   {
     label: 'Home server (Ollama)',

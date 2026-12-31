@@ -22,9 +22,7 @@ export function SetupScreen({ onDone }: { onDone: (next: 'bot' | 'lab') => void 
   if (adding) {
     return (
       <Page key="provider" title="Setup: add a provider">
-        <Text style={styles.detail}>
-          Pick a preset, enter the key, test the connection and save.
-        </Text>
+        <Text style={styles.detail}>Pick your provider.</Text>
         <ProviderForm onDone={() => setAdding(false)} />
         {providers.length > 0 && <Button label="Cancel" onPress={() => setAdding(false)} />}
         <Button label="Skip setup" onPress={() => finish('lab')} />

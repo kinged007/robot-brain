@@ -81,7 +81,9 @@ Install both with the [command line tools](https://developer.android.com/studio#
 
 ## Brain and settings
 
-The first start opens a setup: pick a provider preset, enter a key, test it and choose the models.
+The first start opens a setup: connect a provider and choose the models. OpenRouter connects with a
+sign-in. For Groq, OpenAI, Anthropic and Gemini the app opens the key page, and reads the copied key
+from the clipboard when you come back. Every provider can also be entered by hand.
 The wake word and Lab work without it. Providers, models, personality, tools, camera, brightness and
 wake settings are changed under **Settings**. **Chat** sends typed text to the brain.
 

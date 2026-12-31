@@ -135,6 +135,18 @@ test('openai: a photo follows the tool result as a user message', async () => {
   expect(s.states).toContain('looking');
 });
 
+test('openai: sends back what the server attached to a tool call', async () => {
+  const s = setup();
+  const extra_content = { google: { thought_signature: 'sig' } };
+  const call = { index: 0, id: 'x', extra_content, function: { name: 'turn', arguments: '{"degrees":9}' } };
+  s.replies.push(
+    sse([{ choices: [{ delta: { tool_calls: [call] }, finish_reason: 'tool_calls' }] }, '[DONE]']),
+    openaiReply('Ok.'),
+  );
+  await s.say('turn');
+  expect(messages(s, 1)[2].tool_calls[0]).toMatchObject({ id: 'x', extra_content });
+});
+
 test('tells the user when the model cannot take pictures', async () => {
   const s = setup();
   s.replies.push(openaiReply('', [['look', {}]]), () =>
