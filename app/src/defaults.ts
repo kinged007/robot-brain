@@ -58,8 +58,10 @@ export const CAPTURE_CONFIG = {
   // Speech within this time of the detection can be the end of the wake phrase, so it does not count as a command.
   graceSeconds: 0.4,
   endSilenceSeconds: 1.2,
+  longSpeechSeconds: 6,
+  longEndSilenceSeconds: 2.5,
   noCommandSeconds: 5,
-  maxSeconds: 15,
+  maxSeconds: 180,
 };
 
 export const VAD_CONFIG = {

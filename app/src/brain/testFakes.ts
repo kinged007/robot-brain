@@ -1,4 +1,5 @@
 import { createBrain } from '.';
+import type { Memory } from './memory';
 import type { Brain, BrainConfig, BrainDeps, BrainState, Provider } from './types';
 
 const encoder = new TextEncoder();
@@ -18,9 +19,10 @@ export function config(patch: Partial<BrainConfig> = {}): BrainConfig {
     stt: { providerId: 'o', model: 'stt' },
     tts: { kind: 'device' },
     personality: 'Be cheerful.',
-    enabledTools: ['move', 'turn', 'stop', 'look', 'set_expression'],
+    enabledTools: ['move', 'turn', 'stop', 'look'],
     httpTools: [],
     discardWithoutPhrase: true,
+    memory: false,
     ...patch,
   };
 }
@@ -99,7 +101,7 @@ const brains: Brain[] = [];
 // Stops the timers of requests that a test left open.
 afterEach(() => brains.splice(0).forEach((brain) => brain.cancel()));
 
-export function setup(start: BrainConfig = config()) {
+export function setup(start: BrainConfig = config(), memory?: Memory) {
   const transcripts: (string | Handler)[] = [];
   const replies: (string | Handler)[] = [];
   const speech: Handler[] = [];
@@ -113,7 +115,7 @@ export function setup(start: BrainConfig = config()) {
 
   const route = (url: string) => {
     if (url.endsWith('/audio/transcriptions')) return transcripts;
-    if (url.endsWith('/audio/speech')) return speech;
+    if (url.endsWith('/audio/speech') || url.includes('/v1/speak')) return speech;
     return replies;
   };
   const fetch = (async (url: string, init: RequestInit) => {
@@ -133,6 +135,7 @@ export function setup(start: BrainConfig = config()) {
   }) as unknown as typeof globalThis.fetch;
 
   const deps: BrainDeps = {
+    memory,
     fetch,
     getApiKey: async (id) => `secret-key-${id}`,
     camera: { takePhoto: jest.fn(async () => ({ base64: 'PHOTO', mediaType: 'image/jpeg' as const })) },
@@ -172,5 +175,5 @@ export function setup(start: BrainConfig = config()) {
     brain.sendText(text);
     await settle();
   };
-  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, ends, capture, hear, say };
+  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, ends, capture, hear, say, brainEvents: deps.events };
 }

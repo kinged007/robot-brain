@@ -31,7 +31,7 @@ export type ChatRequest = {
 };
 
 export interface ChatSchema {
-  user(text: string): Message;
+  user(text: string, photo?: Photo): Message;
   /** An assistant message written by the app, to close a turn that did not finish. */
   assistant(text: string): Message;
   results(results: ToolResult[]): Message[];

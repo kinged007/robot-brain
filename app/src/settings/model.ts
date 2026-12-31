@@ -25,7 +25,7 @@ export type DeviceSettings = {
 
 export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 
-export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 'set_expression'];
+export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
 export const SLEEP_AFTER_MINUTES = [0, 1, 5, 15, 30];
@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabledTools: BUILT_IN_TOOLS,
     httpTools: [],
     discardWithoutPhrase: true,
+    memory: true,
   },
   device: {
     camera: 'front',
@@ -167,7 +168,8 @@ export function parseSettings(value: unknown): AppSettings {
   const ttsModel = text(rawTts.model);
   const voice = text(rawTts.voice);
   if (rawTts.kind === 'server' && ttsProvider && ttsModel && voice) {
-    tts = { kind: 'server', providerId: ttsProvider, model: ttsModel, voice };
+    const improve = rawTts.modelImprovement === true;
+    tts = { kind: 'server', providerId: ttsProvider, model: ttsModel, voice, ...(improve && { modelImprovement: true }) };
   } else if (rawTts.kind === 'device' && voice) {
     tts = { kind: 'device', voice };
   }
@@ -189,6 +191,7 @@ export function parseSettings(value: unknown): AppSettings {
         brain.discardWithoutPhrase,
         defaults.brain.discardWithoutPhrase,
       ),
+      memory: bool(brain.memory, defaults.brain.memory),
     },
     device: {
       camera: device.camera === 'back' ? 'back' : defaults.device.camera,

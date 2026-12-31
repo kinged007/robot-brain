@@ -1,13 +1,11 @@
 import type { ToolCall, ToolResult, ToolSpec } from './chat';
 import { abortable, abortError, deadline, redact } from './http';
-import type { BrainConfig, BrainDeps, BrainState, Expression, HttpTool } from './types';
+import type { BrainConfig, BrainDeps, BrainState, HttpTool } from './types';
 
 export const MAX_DISTANCE_CM = 200;
 export const MAX_TURN_DEGREES = 360;
 export const MAX_RESULT_CHARS = 4000;
 const HTTP_TIMEOUT_MS = 15_000;
-
-const EXPRESSIONS: Expression[] = ['neutral', 'happy', 'sad', 'surprised', 'curious'];
 
 const object = (properties: Record<string, unknown> = {}) => ({
   type: 'object',
@@ -28,11 +26,6 @@ const BUILT_IN: Record<string, ToolSpec> = {
   },
   stop: { name: 'stop', description: 'Stop moving.', parameters: object() },
   look: { name: 'look', description: 'Take a photo with your camera and see what is in front of you.', parameters: object() },
-  set_expression: {
-    name: 'set_expression',
-    description: 'Change the expression on your face.',
-    parameters: object({ expression: { type: 'string', enum: EXPRESSIONS } }),
-  },
 };
 
 /** Always sent, and not one of the tools that can be switched off. */
@@ -43,16 +36,35 @@ export const END_CONVERSATION: ToolSpec = {
   parameters: object(),
 };
 
+/** Sent while memory is on, and not among the tools that can be switched off. */
+export const MEMORY_TOOLS: ToolSpec[] = [
+  {
+    name: 'remember',
+    description: 'Save a lasting fact for later conversations, in one short sentence.',
+    parameters: object({ fact: { type: 'string' } }),
+  },
+  {
+    name: 'forget',
+    description: 'Delete a saved fact that is wrong or no longer wanted.',
+    parameters: object({ fact: { type: 'string' } }),
+  },
+];
+export const isMemoryTool = (name: string) => MEMORY_TOOLS.some((tool) => tool.name === name);
+
 export type Toolbox = { specs: ToolSpec[]; http: Map<string, HttpTool> };
 
-export function toolbox({ enabledTools, httpTools }: BrainConfig): Toolbox {
-  const specs = [...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean), END_CONVERSATION];
+export function toolbox({ enabledTools, httpTools }: BrainConfig, remembers: boolean): Toolbox {
+  const specs = [
+    ...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean),
+    ...(remembers ? MEMORY_TOOLS : []),
+    END_CONVERSATION,
+  ];
   const http = new Map<string, HttpTool>();
   for (const tool of httpTools) {
     // One invalid or repeated name makes a server reject the whole request.
     const base = tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'tool';
     let name = base;
-    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || http.has(name); n++) name = `${base}_${n}`;
+    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || isMemoryTool(name) || http.has(name); n++) name = `${base}_${n}`;
     http.set(name, tool);
     specs.push({
       name,
@@ -98,6 +110,14 @@ async function run(
   if (http) return callHttp(deps.fetch, http, toolbox, name, input, signal, actions);
 
   switch (name) {
+    case 'remember':
+    case 'forget': {
+      const { fact } = input;
+      if (typeof fact !== 'string') throw new Error('fact must be text.');
+      const content = name === 'remember' ? deps.memory!.remember(fact) : deps.memory!.forget(fact);
+      actions.push(`${name} "${fact}"`);
+      return { content };
+    }
     case 'move':
     case 'turn': {
       const [key, max, unit] =
@@ -124,12 +144,8 @@ async function run(
       const photo = await abortable(deps.camera.takePhoto(signal), signal);
       return { content: 'Photo taken.', photo };
     }
-    default: {
-      const expression = EXPRESSIONS.find((e) => e === input.expression);
-      if (!expression) throw new Error(`expression must be one of: ${EXPRESSIONS.join(', ')}.`);
-      deps.events.onExpression(expression);
-      return { content: 'Done.' };
-    }
+    default:
+      throw new Error(`There is no tool called ${name}.`);
   }
 }
 

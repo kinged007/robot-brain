@@ -1,5 +1,7 @@
 /** Contract between the brain (plain TypeScript), the device layer and the settings screens. */
 
+import type { Memory } from './memory';
+
 export type Schema = 'openai' | 'anthropic' | 'elevenlabs' | 'deepgram';
 
 /** A server the app talks to. Its API key is stored in the device's secure storage under `id`. */
@@ -23,7 +25,14 @@ export type SttConfig = { providerId: string; model: string; language?: string }
 
 export type TtsConfig =
   | { kind: 'device'; voice?: string }
-  | { kind: 'server'; providerId: string; model: string; voice: string };
+  | {
+      kind: 'server';
+      providerId: string;
+      model: string;
+      voice: string;
+      /** Deepgram only: it may use the texts to improve its models. */
+      modelImprovement?: boolean;
+    };
 
 export type JsonSchema = Record<string, unknown>;
 
@@ -39,7 +48,7 @@ export type HttpTool = {
   headers: Record<string, string>;
 };
 
-export type BuiltInTool = 'move' | 'turn' | 'stop' | 'look' | 'set_expression';
+export type BuiltInTool = 'move' | 'turn' | 'stop' | 'look';
 
 export type BrainConfig = {
   providers: Provider[];
@@ -51,6 +60,8 @@ export type BrainConfig = {
   httpTools: HttpTool[];
   /** Drop a capture whose transcript does not contain the wake phrase. */
   discardWithoutPhrase: boolean;
+  /** Save facts and exchanges, and send them. */
+  memory: boolean;
 };
 
 export type Expression =
@@ -119,6 +130,8 @@ export type BrainDeps = {
   body: Body;
   audioOut: AudioOut;
   events: BrainEvents;
+  /** Absent: nothing is remembered. */
+  memory?: Memory;
 };
 
 export interface Brain {

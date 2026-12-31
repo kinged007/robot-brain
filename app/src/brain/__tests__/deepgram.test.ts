@@ -1,7 +1,7 @@
 import { synthesize } from '../audioApi';
 import { DEEPGRAM_MODEL, DEEPGRAM_VOICE, deepgramVoices } from '../deepgram';
 import { fetchModels } from '../models';
-import { json } from '../testFakes';
+import { config, json, OPENAI, openaiReply, setup } from '../testFakes';
 import type { Provider } from '../types';
 
 const provider: Provider = { id: 'd', name: 'Deepgram', schema: 'deepgram', baseUrl: 'https://api.deepgram.com' };
@@ -33,7 +33,7 @@ test('requests mp3 speech with the voice as the model and a token header', async
   const f = fetcher(new Response('mp3', { headers: { 'content-type': 'audio/mpeg' } }));
   const audio = await synthesize(as(f), server, DEEPGRAM_VOICE, 'Hi.', signal);
   const [url, init] = f.mock.calls[0];
-  expect(url).toBe('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3');
+  expect(url).toBe('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3&mip_opt_out=true');
   expect(init.headers).toEqual({ 'content-type': 'application/json', Authorization: 'Token secretkey' });
   expect(JSON.parse(init.body as string)).toEqual({ text: 'Hi.' });
   expect(audio.mediaType).toBe('audio/mpeg');
@@ -69,4 +69,21 @@ test('rejects a wrong key although the voice list would answer', async () => {
 test('accepts a key that passes the check', async () => {
   const f = fetcher(json({}), list());
   await expect(fetchModels(provider, 'good', as(f), signal, 'tts')).resolves.toHaveLength(4);
+});
+
+test('leaves out the opt-out when model improvement is allowed', async () => {
+  const f = fetcher(new Response('mp3'));
+  await synthesize(as(f), server, DEEPGRAM_VOICE, 'Hi.', signal, true);
+  expect(f.mock.calls[0][0]).not.toContain('mip_opt_out');
+});
+
+test.each([undefined, false, true])('the brain sends the setting %s with each sentence', async (modelImprovement) => {
+  const tts = { kind: 'server', providerId: 'd', model: DEEPGRAM_MODEL, voice: DEEPGRAM_VOICE, modelImprovement } as const;
+  const s = setup(config({ providers: [OPENAI, provider], tts }));
+  s.replies.push(openaiReply('Hello there, my friend. I must go now.'));
+  s.speech.push(() => new Response('a'), () => new Response('b'));
+  await s.say('hi');
+  const urls = s.requests.map((r) => r.url).filter((url) => url.includes('/v1/speak'));
+  expect(urls).toHaveLength(2);
+  for (const url of urls) expect(url.includes('mip_opt_out=true')).toBe(modelImprovement !== true);
 });

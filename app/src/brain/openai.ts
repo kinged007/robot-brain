@@ -1,6 +1,7 @@
 import { ChatSchema, LLM_TIMEOUT_MS, parseArguments, ToolCall } from './chat';
 import { authHeaders, BrainError, endpoint, exchange, serverDetail } from './http';
 import { readEvents } from './sse';
+import type { Photo } from './types';
 
 /** `extra` is Gemini's thought signature, which it requires back with the call. */
 type Pending = { id: string; name: string; arguments: string; extra?: unknown };
@@ -34,8 +35,16 @@ function withoutThinking(onText: (delta: string) => void) {
   return { push, end: () => push('', true) };
 }
 
+const imagePart = ({ mediaType, base64 }: Photo) => ({
+  type: 'image_url',
+  image_url: { url: `data:${mediaType};base64,${base64}` },
+});
+
 export const openai: ChatSchema = {
-  user: (text) => ({ role: 'user', content: text }),
+  user: (text, photo) => ({
+    role: 'user',
+    content: photo ? [{ type: 'text', text }, imagePart(photo)] : text,
+  }),
   assistant: (text) => ({ role: 'assistant', content: text }),
   results(results) {
     const messages = results.map(({ id, content, isError }) => ({
@@ -52,7 +61,7 @@ export const openai: ChatSchema = {
         role: 'user',
         content: [
           { type: 'text', text: 'Photo from your camera.' },
-          ...photos.map((p) => ({ type: 'image_url', image_url: { url: `data:${p.mediaType};base64,${p.base64}` } })),
+          ...photos.map(imagePart),
         ],
       },
     ];

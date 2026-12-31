@@ -85,7 +85,7 @@ function setup({ failRestart = false, wakeOn = [] as number[][] } = {}) {
     reset: async () => void calls.push('reset'),
   };
   const machine = new CaptureMachine(
-    { bufferSeconds: 5, preRollSeconds: 2, graceSeconds: 0.4, endSilenceSeconds: 1, noCommandSeconds: 4, maxSeconds: 10 },
+    { bufferSeconds: 5, preRollSeconds: 2, graceSeconds: 0.4, endSilenceSeconds: 1, longSpeechSeconds: 6, longEndSilenceSeconds: 2.5, noCommandSeconds: 4, maxSeconds: 10 },
     {
       onWake: () => {},
       onFollowUp: () => {},

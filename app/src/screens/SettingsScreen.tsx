@@ -11,6 +11,7 @@ import {
 } from '../settings/model';
 import { updateBrain, updateDevice, useSettings } from '../settings/store';
 import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
+import { MemoryScreen } from './MemoryScreen';
 import { ModelChoices } from './ModelChoices';
 import { ProviderForm } from './ProviderForm';
 import { ToolForm } from './ToolForm';
@@ -18,7 +19,7 @@ import { WakeSettings } from './WakeSettings';
 
 const BRIGHTNESS = [0.05, 0.2, 0.5, 1];
 
-type Editing = { kind: 'provider'; provider?: Provider } | { kind: 'tool'; tool?: HttpTool } | null;
+type Editing = { kind: 'provider'; provider?: Provider } | { kind: 'tool'; tool?: HttpTool } | { kind: 'memory' } | null;
 
 export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () => void }) {
   const { brain, device, loaded } = useSettings();
@@ -27,6 +28,15 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
   useBack(editing ? close : onExit);
 
   if (!loaded) return <Page title="Settings">{null}</Page>;
+
+  if (editing?.kind === 'memory') {
+    return (
+      <Page key="memory" title="Memory">
+        <Button label="Back" onPress={close} />
+        <MemoryScreen />
+      </Page>
+    );
+  }
 
   if (editing) {
     return (
@@ -58,6 +68,8 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
       </Row>
 
       <ModelChoices />
+
+      <Button label="Memory" onPress={() => setEditing({ kind: 'memory' })} />
 
       <Text style={styles.heading}>Personality</Text>
       <Field

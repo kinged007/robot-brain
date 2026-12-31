@@ -35,7 +35,9 @@ export function transcribe(
   const headers = { 'content-type': contentType, ...authHeaders(server) };
   const url = endpoint(server.provider, '/audio/transcriptions');
   const init = { method: 'POST', headers, body };
-  return exchange(fetcher, server, url, init, signal, AUDIO_TIMEOUT_MS, async (x) => {
+  // A long recording takes longer to upload and to transcribe. 32 bytes are a millisecond at 16 kHz.
+  const timeout = AUDIO_TIMEOUT_MS + wav.length / 32;
+  return exchange(fetcher, server, url, init, signal, timeout, async (x) => {
     const json = await abortable(x.response.json(), x.signal);
     if (typeof json.text !== 'string') throw new BrainError(`${server.provider.name} sent no transcript.`);
     return json.text.trim();
@@ -45,13 +47,14 @@ export function transcribe(
 export type Audio = { bytes: Uint8Array; mediaType: string };
 
 /** `type`: what the audio is when the server does not say. */
-function speechRequest({ provider, model }: Server, voice: string, input: string) {
+function speechRequest({ provider, model }: Server, voice: string, input: string, modelImprovement: boolean) {
   if (provider.schema === 'elevenlabs') {
     const path = `/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`;
     return { path, json: { text: input, model_id: model }, type: 'audio/mpeg' };
   }
   if (provider.schema === 'deepgram') {
-    const path = `/v1/speak?model=${encodeURIComponent(voice)}&encoding=mp3`;
+    const optOut = modelImprovement ? '' : '&mip_opt_out=true';
+    const path = `/v1/speak?model=${encodeURIComponent(voice)}&encoding=mp3${optOut}`;
     return { path, json: { text: input }, type: 'audio/mpeg' };
   }
   return { path: '/audio/speech', json: { model, voice, input, response_format: 'wav' }, type: 'audio/wav' };
@@ -63,9 +66,10 @@ export function synthesize(
   voice: string,
   input: string,
   signal: AbortSignal,
+  modelImprovement = false,
 ): Promise<Audio> {
   const headers = { 'content-type': 'application/json', ...authHeaders(server) };
-  const { path, json, type: expected } = speechRequest(server, voice, input);
+  const { path, json, type: expected } = speechRequest(server, voice, input, modelImprovement);
   const body = JSON.stringify(json);
   const url = endpoint(server.provider, path);
   const init = { method: 'POST', headers, body };

@@ -29,7 +29,8 @@ export type ViewEvent =
   | { type: 'reply'; text: string }
   | { type: 'error'; message: string | null }
   | { type: 'action'; action: string | null }
-  | { type: 'forget' };
+  | { type: 'forget' }
+  | { type: 'restore'; exchanges: readonly { user: string; reply: string }[] };
 
 export const INITIAL_VIEW: View = {
   state: 'idle',
@@ -97,6 +98,15 @@ export function reduce(view: View, event: ViewEvent): View {
       return { ...view, error: event.message };
     case 'action':
       return { ...view, action: event.action };
+    case 'restore': {
+      if (view.messages.length) return view;
+      let messages: Message[] = [];
+      for (const { user, reply } of event.exchanges) {
+        messages = close(put(messages, 'user', user));
+        if (reply) messages = close(put(messages, 'assistant', reply));
+      }
+      return { ...view, messages };
+    }
     case 'forget':
       return { ...view, messages: [], transcript: '', reply: '', error: null };
   }
