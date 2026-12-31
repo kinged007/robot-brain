@@ -549,6 +549,8 @@ def stage_pron(data):
     chosen = [settings(pick([r for r in rows if r["paths"] == n])) for n in (8, 16)]
     plan = [(dict(c, model=m), "hey_robot") for c in chosen for m in ("zhen-c16-fp32", "zhen-c16-int8")]
     plan += [(SHIPPED[p], p) for p in ("hey_robot", "hey_jarvis")]
+    # Reported, not chosen: the shipped keyword line at 16 paths.
+    plan.append((dict(SHIPPED["hey_robot"], paths=16), "hey_robot"))
     final = run(data, [(c, p, "test", TEST) for c, p in plan])
     save("pron", [dict(r, name="tune") for r in rows] + [dict(r, name="test") for r in final])
 

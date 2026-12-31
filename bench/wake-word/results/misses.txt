@@ -1,0 +1,11 @@
+test: 12 of 90 clean one-breath clips missed
+  by voice set: libritts 9/60, vctk 3/30
+  by speed: 0.8 2/22, 1.0 3/23, 1.2 1/23, 1.45 6/22
+  by first command word: come 1/7, find 0/8, follow 0/4, go 0/12, look 0/6, move 1/5, open 8/10, stop 0/8, tell 1/8, turn 1/18, what 0/4
+  no detection anywhere in the clip: 12; detected outside the window: 0 (seconds after the phrase end: [])
+  blanks 0 instead of 1: detects 8 of these misses and misses 0 others
+tune: 0 of 30 clean one-breath clips missed
+  by voice set: libritts 0/20, vctk 0/10
+  by speed: 1.0 0/15, 1.45 0/15
+  by first command word: come 0/2, find 0/1, follow 0/4, go 0/2, look 0/4, move 0/3, stop 0/1, tell 0/3, turn 0/6, what 0/4
+  no detection anywhere in the clip: 0; detected outside the window: 0 (seconds after the phrase end: [])
