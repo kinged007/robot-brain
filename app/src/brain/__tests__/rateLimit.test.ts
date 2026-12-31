@@ -170,7 +170,7 @@ function tokenBucket() {
   return (request: Request) => {
     tokens = Math.min(8000, tokens + (Date.now() - last) * rate);
     last = Date.now();
-    const cost = Math.ceil(JSON.stringify(request.body).length / 4) + request.body.max_tokens;
+    const cost = Math.ceil(request.text.length / 4) + request.body.max_tokens;
     if (cost > tokens) {
       const wait = `${((cost - tokens) / rate / 1000).toFixed(2)}s`;
       return json({ error: { message: tpm(8000, cost, wait) } }, 429);
@@ -205,7 +205,7 @@ test.each([false, true])('a task of 30 steps finishes within 8000 tokens per min
   const step = (request: Request) => {
     tokens = Math.min(8000, tokens + ((Date.now() - last) * 8000) / 60_000);
     last = Date.now();
-    const cost = Math.ceil(JSON.stringify(request.body).length / 4) + request.body.max_tokens;
+    const cost = Math.ceil(request.text.length / 4) + request.body.max_tokens;
     if (cost > tokens) {
       const wait = `${(((cost - tokens) * 60) / 8000).toFixed(2)}s`;
       return json({ error: { message: tpm(8000, cost, wait) } }, 429);

@@ -40,7 +40,7 @@ export const END_CONVERSATION: ToolSpec = {
 export const MEMORY_TOOLS: ToolSpec[] = [
   {
     name: 'remember',
-    description: 'Save a lasting fact for later conversations, in one short sentence.',
+    description: 'Save a lasting fact for later conversations, in one short sentence. Write dates in full: "tomorrow" becomes a date.',
     parameters: object({ fact: { type: 'string' } }),
   },
   {

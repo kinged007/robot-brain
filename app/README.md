@@ -125,6 +125,10 @@ The eye color is a setting. The poses and the behaviour are plain TypeScript in 
 In Bot mode, tap to stop the current action and hold to leave. A tap on a sleeping robot only wakes it. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.
 
+## Date and time
+
+Each message to the language model starts with the phone's local date, time and time zone. Chat, the captions and the saved exchanges leave it out.
+
 ## Sounds around the robot
 
 `src/core/surroundings.ts` uses the sound level and the voice detector's result to notice sudden noises and people talking. It runs on the phone, keeps only levels in memory, and never starts a recording, a photo or a request to the language model or speech to text.

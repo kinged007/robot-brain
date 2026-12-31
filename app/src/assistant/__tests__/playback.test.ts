@@ -1,6 +1,6 @@
 // The real listener, capture machine, wake events and assistant, with a fake microphone, keyword
 // spotter and speaker, and either a fake brain or the real brain with a fake server.
-import { config, json, openaiReply, stream } from '../../brain/testFakes';
+import { config, json, openaiReply, stream, TIME_NOTE as mockTimeNote } from '../../brain/testFakes';
 import type { BrainDeps } from '../../brain/types';
 
 const RATE = 16000;
@@ -180,7 +180,7 @@ async function mockServer(url: string, init: RequestInit) {
   const transcription = url.endsWith('/audio/transcriptions');
   await new Promise((resolve) => setTimeout(resolve, transcription ? 500 : 700));
   if (!transcription) {
-    mockWorld.turns.push(JSON.parse(init.body as string).messages.at(-1).content);
+    mockWorld.turns.push(JSON.parse((init.body as string).replace(mockTimeNote, '')).messages.at(-1).content);
     mockWorld.replies.push('Turned left.');
     return stream([mockWorld.end ? openaiReply('', [['end_conversation', {}]]) : openaiReply('Turned left.')]);
   }

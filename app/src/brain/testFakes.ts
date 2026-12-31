@@ -30,7 +30,11 @@ export function config(patch: Partial<BrainConfig> = {}): BrainConfig {
 export const claude = (patch: Partial<BrainConfig> = {}) =>
   config({ llm: { providerId: 'a', model: 'claude-sonnet-5-6', maxTokens: 500 }, ...patch });
 
-export type Request = { url: string; headers: Record<string, string>; body: any; signal: AbortSignal };
+/** The date and time line that starts each message, as it is in a JSON request. */
+export const TIME_NOTE = /\[\w+day, [^\]]*\]\\n/g;
+
+/** `body` is parsed without the time lines, so that tests can compare whole messages. `text` is as sent. */
+export type Request = { url: string; headers: Record<string, string>; body: any; text: string; signal: AbortSignal };
 
 export type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -124,7 +128,8 @@ export function setup(start: BrainConfig = config(), memory?: Memory) {
     const request: Request = {
       url,
       headers: init.headers as Record<string, string>,
-      body: text?.startsWith('{') ? JSON.parse(text) : text,
+      body: text?.startsWith('{') ? JSON.parse(text.replace(TIME_NOTE, '')) : text,
+      text: text ?? '',
       signal: init.signal!,
     };
     requests.push(request);

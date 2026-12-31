@@ -1,6 +1,7 @@
 import { anthropic } from './anthropic';
 import { synthesize, transcribe } from './audioApi';
 import type { ChatSchema, Message, Reply, ToolCall, ToolResult } from './chat';
+import { timeNote } from './clock';
 import {
   abortable,
   abortError,
@@ -84,6 +85,8 @@ function cannotSee(turn: Turn, { status, detail }: BrainError): boolean {
 type Turn = {
   captureId: number | null;
   command: string;
+  /** When the turn started, as the model reads it. */
+  time: string;
   abort: AbortController;
   done: Promise<void>;
   running: boolean;
@@ -140,7 +143,7 @@ function shorten(
   ];
   const photo = results.findLast((result) => result.photo)?.photo;
   const history = turn.history!;
-  history.splice(0, history.length, chat.user(`[${summary.filter(Boolean).join('\n')}]\n${turn.command}`, photo));
+  history.splice(0, history.length, chat.user(`${timeNote()}\n[${summary.filter(Boolean).join('\n')}]\n${turn.command}`, photo));
   turn.start = 0;
 }
 
@@ -375,6 +378,7 @@ export class RobotBrain implements Brain {
     const turn: Turn = {
       captureId,
       command,
+      time: timeNote(),
       abort: new AbortController(),
       done: Promise.resolve(),
       running: true,
@@ -471,7 +475,7 @@ export class RobotBrain implements Brain {
         said && Date.now() - said.at < IDLE_RESET_MS
           ? `[Before this you heard a noise and said "${said.line}" on your own.]\n`
           : '';
-      history.push(chat.user(earlier + remark + note + turn.command));
+      history.push(chat.user(`${turn.time}\n${earlier}${remark}${note}${turn.command}`));
 
       try {
         await this.converse(turn, config, llm, server, chat, system, tools);
