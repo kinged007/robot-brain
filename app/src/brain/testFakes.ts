@@ -113,7 +113,7 @@ export function setup(start: BrainConfig = config()) {
 
   const route = (url: string) => {
     if (url.endsWith('/audio/transcriptions')) return transcripts;
-    if (url.endsWith('/audio/speech')) return speech;
+    if (url.endsWith('/audio/speech') || url.includes('/v1/speak')) return speech;
     return replies;
   };
   const fetch = (async (url: string, init: RequestInit) => {

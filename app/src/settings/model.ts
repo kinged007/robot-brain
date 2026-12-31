@@ -145,7 +145,8 @@ export function parseSettings(value: unknown): AppSettings {
   const ttsModel = text(rawTts.model);
   const voice = text(rawTts.voice);
   if (rawTts.kind === 'server' && ttsProvider && ttsModel && voice) {
-    tts = { kind: 'server', providerId: ttsProvider, model: ttsModel, voice };
+    const improve = rawTts.modelImprovement === true;
+    tts = { kind: 'server', providerId: ttsProvider, model: ttsModel, voice, ...(improve && { modelImprovement: true }) };
   } else if (rawTts.kind === 'device' && voice) {
     tts = { kind: 'device', voice };
   }

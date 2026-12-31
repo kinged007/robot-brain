@@ -14,7 +14,7 @@ import type { LlmConfig, Provider, Schema } from '../brain/types';
 import { defaultMaxTokens, EFFORTS, nextMaxTokens, textToSpeechOnly } from '../settings/model';
 import { ANTHROPIC_HINT, ANTHROPIC_MODEL } from '../settings/presets';
 import { getSettings, updateBrain, useSettings } from '../settings/store';
-import { Button, Chips, Field, styles } from '../ui/components';
+import { Button, Chips, Field, styles, Toggle } from '../ui/components';
 import { Picker } from '../ui/Picker';
 
 const NONE = '';
@@ -179,8 +179,14 @@ function TtsSection({ providers }: { providers: Provider[] }) {
   const [draft, setDraft] = useState(() => {
     const tts = getSettings().brain.tts;
     return tts.kind === 'server'
-      ? { providerId: tts.providerId, model: tts.model, voice: tts.voice, deviceVoice: '' }
-      : { providerId: NONE, model: '', voice: '', deviceVoice: tts.voice ?? '' };
+      ? {
+          providerId: tts.providerId,
+          model: tts.model,
+          voice: tts.voice,
+          deviceVoice: '',
+          modelImprovement: tts.modelImprovement ?? false,
+        }
+      : { providerId: NONE, model: '', voice: '', deviceVoice: tts.voice ?? '', modelImprovement: false };
   });
   const provider = providers.find((p) => p.id === draft.providerId);
   const elevenLabs = provider?.schema === 'elevenlabs';
@@ -198,7 +204,13 @@ function TtsSection({ providers }: { providers: Provider[] }) {
     updateBrain({
       tts:
         next.providerId && model && voice
-          ? { kind: 'server', providerId: next.providerId, model, voice }
+          ? {
+              kind: 'server',
+              providerId: next.providerId,
+              model,
+              voice,
+              ...(next.modelImprovement && { modelImprovement: true }),
+            }
           : { kind: 'device', ...(deviceVoice && { voice: deviceVoice }) },
     });
   };
@@ -208,8 +220,10 @@ function TtsSection({ providers }: { providers: Provider[] }) {
     const schema = providers.find((p) => p.id === providerId)?.schema;
     // A voice of a text to speech only provider means nothing to another one, and the reverse.
     const voice = textToSpeechOnly(provider?.schema) || textToSpeechOnly(schema) ? '' : draft.voice;
-    if (schema === 'deepgram') change({ providerId, model: DEEPGRAM_MODEL, voice: DEEPGRAM_VOICE });
-    else change({ providerId, model: schema === 'elevenlabs' ? ELEVENLABS_MODEL : '', voice });
+    // Consent was given to one provider only.
+    const next = { providerId, modelImprovement: false };
+    if (schema === 'deepgram') change({ ...next, model: DEEPGRAM_MODEL, voice: DEEPGRAM_VOICE });
+    else change({ ...next, model: schema === 'elevenlabs' ? ELEVENLABS_MODEL : '', voice });
   };
 
   return (
@@ -252,6 +266,19 @@ function TtsSection({ providers }: { providers: Provider[] }) {
             />
           ) : (
             <Field label="Voice name" value={draft.voice} onChangeText={(voice) => change({ voice })} />
+          )}
+          {deepgram && (
+            <>
+              <Toggle
+                label="Let Deepgram use my texts to improve its models"
+                value={draft.modelImprovement}
+                onChange={(modelImprovement) => change({ modelImprovement })}
+              />
+              <Text style={styles.detail}>
+                Deepgram states that opting out does not change its Pay as you Go and Growth rates.
+                Check the price on other plans.
+              </Text>
+            </>
           )}
           {onGroq && listed && (
             <>

@@ -152,3 +152,12 @@ test('saved settings with the removed expression tool still load', () => {
   const brain = { enabledTools: ['move', 'set_expression'] };
   expect(parseSettings({ brain }).brain.enabledTools).toEqual(['move']);
 });
+
+test('Deepgram model improvement is off unless it was switched on', () => {
+  const deepgram = { id: 'd1', name: 'Deepgram', schema: 'deepgram', baseUrl: 'https://api.deepgram.com' };
+  const tts = { kind: 'server', providerId: 'd1', model: 'aura-2', voice: 'aura-2-thalia-en' };
+  const load = (value: object) => parseSettings({ brain: { providers: [deepgram], tts: value } }).brain.tts;
+  expect(load(tts)).toEqual(tts);
+  expect(load({ ...tts, modelImprovement: 'yes' })).toEqual(tts);
+  expect(load({ ...tts, modelImprovement: true })).toEqual({ ...tts, modelImprovement: true });
+});

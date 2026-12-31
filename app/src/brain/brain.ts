@@ -551,7 +551,11 @@ export class RobotBrain implements Brain {
     if (tts.kind === 'device') return device;
     try {
       const server = await abortable(this.server(config.providers, tts.providerId, tts.model), signal);
-      return { ...device, synthesize: (text) => synthesize(this.deps.fetch, server, tts.voice, text, signal) };
+      const { voice, modelImprovement } = tts;
+      return {
+        ...device,
+        synthesize: (text) => synthesize(this.deps.fetch, server, voice, text, signal, modelImprovement),
+      };
     } catch (error) {
       if (signal.aborted) throw error;
       this.report(error);

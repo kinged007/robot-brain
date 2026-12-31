@@ -23,7 +23,14 @@ export type SttConfig = { providerId: string; model: string; language?: string }
 
 export type TtsConfig =
   | { kind: 'device'; voice?: string }
-  | { kind: 'server'; providerId: string; model: string; voice: string };
+  | {
+      kind: 'server';
+      providerId: string;
+      model: string;
+      voice: string;
+      /** Deepgram only: it may use the texts to improve its models. */
+      modelImprovement?: boolean;
+    };
 
 export type JsonSchema = Record<string, unknown>;
 
