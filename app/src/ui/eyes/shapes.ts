@@ -38,20 +38,33 @@ export const BORDERS = {
   },
   thin: {
     layers: [
-      { width: 20, opacity: 0.1 },
-      { width: 12, opacity: 0.25 },
-      { width: 6, opacity: 1 },
+      { width: 20, opacity: 0.08 },
+      { width: 12, opacity: 0.2 },
+      { width: 6, opacity: 0.9 },
     ],
-    low: 0.65,
+    low: 0.68,
     ms: 2000,
   },
 };
 
+/**
+ * The drawn form of a color, less saturated and less bright to spare the screen. The brighter a
+ * color is, the more it is dimmed.
+ */
+export function softColor(hex: string): string {
+  const channels = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const grey = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  const dim = 0.9 - (0.2 * grey) / 255;
+  return `#${channels
+    .map((c) => Math.round((grey + (c - grey) * 0.8) * dim).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
 const TONES: Record<Exclude<Tone, 'eye'>, string> = {
-  white: '#f2f2f5',
-  red: '#ff5a4a',
-  water: '#7fdcff',
-  pink: '#ff6f9c',
+  white: softColor('#f2f2f5'),
+  red: softColor('#ff5a4a'),
+  water: softColor('#7fdcff'),
+  pink: softColor('#ff6f9c'),
 };
 
 export const toneColor = (tone: Tone, eyeColor: string) =>

@@ -30,6 +30,10 @@ export type Snapshot = {
   capturing: boolean;
   /** Speech without the wake word starts a capture. */
   followUp: boolean;
+  /** The last sudden noise that the robot reacts to. `id` is new for each one. */
+  noise: { id: number; loud: boolean } | null;
+  /** People have been talking nearby for a while. */
+  voices: boolean;
   wanted: boolean;
   error: string | null;
   backlog: number;
@@ -51,6 +55,8 @@ class Listener {
     status: 'loading',
     capturing: false,
     followUp: false,
+    noise: null,
+    voices: false,
     wanted: true,
     error: null,
     backlog: 0,

@@ -6,12 +6,12 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import {
   Animated,
   AppState,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
-  View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,7 +21,8 @@ import type { Snapshot } from '../listener/listener';
 import { useSettings } from '../settings/store';
 import { useBack } from '../ui/components';
 import { BACKGROUND, Border, Eyes } from '../ui/Eyes';
-import { listeningColor } from '../ui/eyes/shapes';
+import { DRIFT, driftTarget } from '../ui/eyes/pose';
+import { listeningColor, softColor } from '../ui/eyes/shapes';
 import { createStage } from '../ui/eyes/stage';
 
 // Just above off, so that a sleeping screen can still be seen in a dark room.
@@ -101,6 +102,31 @@ function useFadingHint(taps: number) {
   return opacity;
 }
 
+/** The transform that the face and its texts wander with. */
+function useDrift() {
+  const [position] = useState(() => new Animated.ValueXY());
+  const { width, height } = useWindowDimensions();
+  useEffect(() => {
+    const move = () =>
+      Animated.timing(position, {
+        toValue: driftTarget(Math.random),
+        duration: DRIFT.ms,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start();
+    move();
+    const timer = setInterval(move, DRIFT.ms);
+    return () => clearInterval(timer);
+  }, [position]);
+  const range = DRIFT.limit * Math.min(width, height);
+  const along = (value: Animated.Value) =>
+    value.interpolate({
+      inputRange: [-DRIFT.limit, DRIFT.limit],
+      outputRange: [-range, range],
+    });
+  return [{ translateX: along(position.x) }, { translateY: along(position.y) }];
+}
+
 const MESSAGES: Partial<Record<Snapshot['status'], string>> = {
   loading: 'loading',
   off: 'not listening',
@@ -120,14 +146,18 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
   const [taps, setTaps] = useState(0);
   const hintOpacity = useFadingHint(taps);
   const insets = useSafeAreaInsets();
+  const drift = useDrift();
   const compact = useWindowDimensions().height < 500;
 
   const healthy = snapshot.status === 'listening' && !snapshot.error;
   const problem = view.error ?? (healthy ? null : (snapshot.error ?? MESSAGES[snapshot.status]));
 
   const [stage] = useState(() => createStage(Date.now, Math.random));
-  const shot = useSyncExternalStore(stage.subscribe, stage.get);
-  const { capturing, followUp } = snapshot;
+  // Only what changes the screen around the eyes, so that they can move without a render.
+  const border = useSyncExternalStore(stage.subscribe, () => stage.get().border);
+  const dim = useSyncExternalStore(stage.subscribe, () => Boolean(stage.get().dim));
+  const settled = useSyncExternalStore(stage.subscribe, () => stage.get().settled);
+  const { capturing, followUp, noise, voices } = snapshot;
   const { state, expression } = view;
   const messageId = view.messages.at(-1)?.id ?? 0;
   const sleepAfterMs = device.sleepAfterMinutes * 60000;
@@ -149,14 +179,28 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
       state,
       expression,
       messageId,
+      noise,
+      voices,
       sleepAfterMs,
     });
-  }, [stage, healthy, capturing, followUp, takingPhoto, state, expression, messageId, sleepAfterMs]);
-  useDimmedScreen(shot.dim ? ASLEEP_BRIGHTNESS : device.brightness);
+  }, [
+    stage,
+    healthy,
+    capturing,
+    followUp,
+    takingPhoto,
+    state,
+    expression,
+    messageId,
+    noise,
+    voices,
+    sleepAfterMs,
+  ]);
+  useDimmedScreen(dim ? ASLEEP_BRIGHTNESS : device.brightness);
   const wokeByTouch = useRef(false);
 
   const listening = listeningColor(device.eyeColor);
-  const captions = device.captions && !shot.settled && Boolean(view.transcript || view.reply);
+  const captions = device.captions && !settled && Boolean(view.transcript || view.reply);
 
   return (
     <Pressable
@@ -177,11 +221,11 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
         if (!wokeByTouch.current) assistant.cancel();
       }}
       onLongPress={onExit}>
-      <View style={styles.eyes}>
-        <Eyes shot={shot} color={shot.border === 'strong' ? listening : device.eyeColor} />
-      </View>
+      <Animated.View style={[styles.eyes, { transform: drift }]}>
+        <Eyes stage={stage} color={border === 'strong' ? listening : softColor(device.eyeColor)} />
+      </Animated.View>
       {(view.action || problem || captions) && (
-        <View style={styles.footer}>
+        <Animated.View style={[styles.footer, { transform: drift }]}>
           <Text style={styles.action} numberOfLines={1}>
             {view.action}
           </Text>
@@ -204,12 +248,13 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
               </Text>
             </>
           )}
-        </View>
+        </Animated.View>
       )}
-      <Animated.Text style={[styles.hint, { bottom: insets.bottom + 24, opacity: hintOpacity }]}>
+      <Animated.Text
+        style={[styles.hint, { bottom: insets.bottom + 24, opacity: hintOpacity, transform: drift }]}>
         tap to stop, hold to leave
       </Animated.Text>
-      <Border kind={shot.border} color={listening} />
+      <Border kind={border} color={listening} />
       <CameraHost facing={device.camera} />
     </Pressable>
   );

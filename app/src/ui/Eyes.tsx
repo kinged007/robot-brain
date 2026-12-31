@@ -1,12 +1,33 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { Animated, Easing, LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 
 import type { Shot } from './eyes/director';
-import { Area, Item, place, Pose } from './eyes/pose';
+import type { Area } from './eyes/pose';
+import { createRig, Node, Value } from './eyes/rig';
 import { BORDERS, Box, shapeBoxes, toneColor } from './eyes/shapes';
+import type { createStage } from './eyes/stage';
 
 export const BACKGROUND = '#050507';
-const MOVE_MS = 600;
+
+type AnimatedValue = Value & { value: Animated.Value };
+
+function animatedValue(initial: number): AnimatedValue {
+  const value = new Animated.Value(initial);
+  return {
+    value,
+    set: (to) => value.setValue(to),
+    // On the native thread, which starts from the value that is on the screen.
+    to: (to, duration, linear, done) =>
+      Animated.timing(value, {
+        toValue: to,
+        duration,
+        easing: linear ? Easing.linear : Easing.inOut(Easing.quad),
+        useNativeDriver: true,
+      }).start(done && (({ finished }) => finished && done())),
+  };
+}
+
+type Rig = ReturnType<typeof createRig<AnimatedValue>>;
 
 function boxStyle({ x, y, w, h, radii, rotate, border, opacity }: Box, color: string) {
   return {
@@ -27,21 +48,19 @@ function boxStyle({ x, y, w, h, radii, rotate, border, opacity }: Box, color: st
   };
 }
 
-type Progress = Animated.Value;
+const scale = (value: Animated.Value, from: number, to: number) =>
+  value.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
+const degrees = (value: Animated.Value) =>
+  value.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '1deg'] });
 
-const tween = (progress: Progress, from: number, to: number) =>
-  progress.interpolate({ inputRange: [0, 1], outputRange: [from, to] });
-const turn = (progress: Progress, from: number, to: number) =>
-  progress.interpolate({ inputRange: [0, 1], outputRange: [`${from}deg`, `${to}deg`] });
-
-type DrawnProps = { item: Item; from: Item; progress: Progress; width: number; height: number };
+type DrawnProps = { node: Node<AnimatedValue>; width: number; height: number; color: string };
 
 /** Eyelids are in the background color, over the eye. */
-function Block({ item, from, progress, width, height, color }: DrawnProps & { color: string }) {
-  const radius = item.radius * Math.min(width, height);
-  const radiusBottom = item.radiusBottom * Math.min(width, height);
-  const top = item.lidTop > 0 || from.lidTop > 0;
-  const bottom = item.lidBottom > 0 || from.lidBottom > 0;
+function Block({ node, width, height, color }: DrawnProps) {
+  const { spec, values } = node;
+  const radius = spec.radius * Math.min(width, height);
+  const radiusBottom = spec.radiusBottom * Math.min(width, height);
+  const eye = spec.id === 'left' || spec.id === 'right';
   const arch = width * 1.5;
   return (
     <View style={styles.clip}>
@@ -57,126 +76,112 @@ function Block({ item, from, progress, width, height, color }: DrawnProps & { co
           },
         ]}
       />
-      {top && (
-        <Animated.View
-          style={[
-            styles.lid,
-            {
-              left: -width / 2,
-              width: width * 2,
-              height: height * 2,
-              top: item.lidTop * height - height * 2,
-              transformOrigin: 'bottom',
-              transform: [
-                { translateY: tween(progress, (from.lidTop - item.lidTop) * height, 0) },
-                { rotate: turn(progress, from.angleTop, item.angleTop) },
-              ],
-            },
-          ]}
-        />
-      )}
-      {bottom && (
-        <Animated.View
-          style={[
-            styles.lid,
-            {
-              left: item.arched ? (width - arch) / 2 : -width / 2,
-              width: item.arched ? arch : width * 2,
-              height: item.arched ? arch : height * 2,
-              borderRadius: item.arched ? arch / 2 : 0,
-              top: (1 - item.lidBottom) * height,
-              transformOrigin: 'top',
-              transform: [
-                { translateY: tween(progress, (item.lidBottom - from.lidBottom) * height, 0) },
-                { rotate: turn(progress, from.angleBottom, item.angleBottom) },
-              ],
-            },
-          ]}
-        />
+      {eye && (
+        <>
+          <Animated.View
+            style={[
+              styles.lid,
+              {
+                left: -width / 2,
+                width: width * 2,
+                height: height * 2,
+                top: -height * 2 - 2,
+                transformOrigin: 'bottom',
+                transform: [
+                  { translateY: scale(values.lidTop.value, 0, height + 2) },
+                  { rotate: degrees(values.angleTop.value) },
+                ],
+              },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.lid,
+              {
+                left: spec.arched ? (width - arch) / 2 : -width / 2,
+                width: spec.arched ? arch : width * 2,
+                height: spec.arched ? arch : height * 2,
+                borderRadius: spec.arched ? arch / 2 : 0,
+                top: height + 2,
+                transformOrigin: 'top',
+                transform: [
+                  { translateY: scale(values.lidBottom.value, 0, -height - 2) },
+                  { rotate: degrees(values.angleBottom.value) },
+                ],
+              },
+            ]}
+          />
+        </>
       )}
     </View>
   );
 }
 
-function Drawn({
-  item,
-  previous,
-  progress,
-  area,
-  color,
-}: {
-  item: Item;
-  previous: Item | undefined;
-  progress: Progress;
-  area: Area;
-  color: string;
-}) {
-  // A new part fades in where it belongs.
-  const from = previous ?? { ...item, opacity: 0 };
-  const to = place(item, area);
-  const start = place(from, area);
-  const paint = toneColor(item.tone, color);
+type PartProps = { node: Node<AnimatedValue>; rig: Rig; area: Area; color: string };
+
+const Drawn = memo(function Drawn({ node, rig, area, color }: PartProps) {
+  const { spec, values } = node;
+  const unit = Math.min(area.width, area.height);
+  const width = spec.w * unit;
+  const height = spec.h * unit;
+  const paint = toneColor(spec.tone, color);
+  const eye = spec.id === 'left' || spec.id === 'right';
+  // The lights in the eyes go out when they shut.
+  const light = /^(glint|dot)/.test(spec.id);
+  const open = scale(rig.shut.value, 1, 0.08);
+  const along = (value: Animated.Value, gaze: Animated.Value) =>
+    spec.loose
+      ? scale(value, 0, unit)
+      : Animated.add(value, gaze).interpolate({ inputRange: [0, 1], outputRange: [0, unit] });
   return (
     <Animated.View
       style={{
         position: 'absolute',
-        left: to.cx - to.width / 2,
-        top: to.cy - to.height / 2,
-        width: to.width,
-        height: to.height,
-        opacity: tween(progress, from.opacity, item.opacity),
+        left: (area.width - width) / 2,
+        top: (area.height - height) / 2,
+        width,
+        height,
+        opacity: light
+          ? Animated.multiply(values.opacity.value, scale(rig.shut.value, 1, 0))
+          : values.opacity.value,
         transform: [
-          { translateX: tween(progress, start.cx - to.cx, 0) },
-          { translateY: tween(progress, start.cy - to.cy, 0) },
-          { rotate: turn(progress, from.shape === item.shape ? from.tilt : item.tilt, item.tilt) },
-          { scaleX: tween(progress, start.width / to.width, 1) },
-          { scaleY: tween(progress, start.height / to.height, 1) },
+          { translateX: along(values.x.value, rig.gaze.x.value) },
+          { translateY: along(values.y.value, rig.gaze.y.value) },
+          { rotate: degrees(values.tilt.value) },
+          { scaleX: values.sx.value },
+          { scaleY: eye ? Animated.multiply(values.sy.value, open) : values.sy.value },
         ],
       }}>
-      {item.shape === 'block' && (
-        <Block
-          item={item}
-          from={from}
-          progress={progress}
-          width={to.width}
-          height={to.height}
-          color={paint}
-        />
+      {spec.shape === 'block' && (
+        <Block node={node} width={width} height={height} color={paint} />
       )}
-      {item.shape === 'text' && (
+      {spec.shape === 'text' && (
         <Text
           allowFontScaling={false}
-          style={[
-            styles.text,
-            { color: paint, fontSize: to.height * 0.85, lineHeight: to.height },
-          ]}>
-          {item.text}
+          style={[styles.text, { color: paint, fontSize: height * 0.85, lineHeight: height }]}>
+          {spec.text}
         </Text>
       )}
-      {shapeBoxes(item.shape, to.width, to.height).map((box, i) => (
+      {shapeBoxes(spec.shape, width, height).map((box, i) => (
         <View key={i} style={boxStyle(box, paint)} />
       ))}
     </Animated.View>
   );
-}
+});
 
-/** Moves from the previous pose to the one of the shot on the native thread. */
-export const Eyes = memo(function Eyes({ shot, color }: { shot: Shot; color: string }) {
+type Stage = ReturnType<typeof createStage>;
+
+/** Renders only when the parts change, so looking and blinking cost no React render. */
+export const Eyes = memo(function Eyes({ stage, color }: { stage: Stage; color: string }) {
   const [area, setArea] = useState<Area | null>(null);
-  const [shown, setShown] = useState<{ shot: Shot; from: Pose }>({ shot, from: shot.pose });
-  if (shown.shot !== shot) setShown({ shot, from: shown.shot.pose });
-  const progress = useMemo(() => ({ shot, value: new Animated.Value(0) }), [shot]).value;
+  const [rig] = useState(() => createRig(animatedValue));
+  const nodes = useSyncExternalStore(rig.subscribe, rig.nodes);
 
   useLayoutEffect(() => {
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: shot.linear ? shot.ms : Math.min(shot.ms, MOVE_MS),
-      easing: shot.linear ? Easing.linear : Easing.inOut(Easing.quad),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [progress, shot]);
+    const apply = () => rig.apply(stage.get());
+    apply();
+    return stage.subscribe(apply);
+  }, [rig, stage]);
 
   const onLayout = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
     setArea({ width: layout.width, height: layout.height });
@@ -186,16 +191,11 @@ export const Eyes = memo(function Eyes({ shot, color }: { shot: Shot; color: str
       {area &&
         area.width > 0 &&
         area.height > 0 &&
-        shot.pose.map((item) => (
-          <Drawn
-            key={item.id}
-            item={item}
-            previous={shown.from.find((other) => other.id === item.id)}
-            progress={progress}
-            area={area}
-            color={color}
-          />
+        nodes.map((node) => (
+          <Drawn key={node.key} node={node} rig={rig} area={area} color={color} />
         ))}
+      {/* Opacity on the parent would let the eyes show through their lids on Android. */}
+      <Animated.View style={[styles.veil, { opacity: rig.veil.value }]} pointerEvents="none" />
     </View>
   );
 });
@@ -234,6 +234,7 @@ export function Border({ kind, color }: { kind: Shot['border']; color: string })
 const styles = StyleSheet.create({
   clip: { flex: 1, overflow: 'hidden' },
   lid: { position: 'absolute', backgroundColor: BACKGROUND },
+  veil: { ...StyleSheet.absoluteFill, backgroundColor: BACKGROUND },
   text: { fontWeight: 'bold', textAlign: 'center', includeFontPadding: false },
   border: { ...StyleSheet.absoluteFill, borderRadius: 28 },
 });

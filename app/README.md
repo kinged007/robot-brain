@@ -117,10 +117,13 @@ in any words, to stop or be quiet makes the model call `end_conversation`, which
 A model that rejects tools is used without them, so it can neither move, look nor end the
 conversation by itself.
 
-In Bot mode the eyes use the whole screen. While a capture is open they are wide, in a listening color
-and inside a glowing border. When nothing happens they look around, after 40 seconds they start to
-play by themselves, and after the time set in **Fall asleep after** they sleep and the screen dims.
-The eye color is a setting. The poses and the behaviour are plain TypeScript in `src/ui/eyes`.
+In Bot mode the eyes stay in the middle of the screen. They look ahead and blink, and now and then
+glance to a side. While a capture is open they are wide, in a listening color and inside a glowing
+border. A sudden noise makes them glance, and a loud one startles them and wakes them. After three
+minutes alone they sometimes play a short act, and after the time set in **Fall asleep after** they
+sleep and the screen dims. To spare the screen, colors are drawn softer than they are named, the
+whole face drifts very slowly, and idle eyes fade after a minute. The eye color is a setting. The poses and the behaviour are plain
+TypeScript in `src/ui/eyes`.
 
 In Bot mode, tap to stop the current action and hold to leave. A tap on a sleeping robot only wakes it. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.
