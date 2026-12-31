@@ -1,0 +1,2 @@
+gate=0: detected 267/384, per lead-in [3, 40, 39, 35, 35, 40, 36, 39]
+gate=1: detected 312/384, per lead-in [39, 39, 39, 39, 39, 39, 39, 39]
