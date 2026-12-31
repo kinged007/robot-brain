@@ -11,6 +11,8 @@ command, and the phone answers aloud, using the AI services that you connect to 
 - Keep listening for a short time after an answer, so that you can reply without the wake word.
 - Show a face in **Bot mode**: two eyes with expressions, in a color you choose. They fall asleep
   when nothing happens.
+- React to sudden noises and to people talking nearby.
+- Know the date and time, from the phone's clock.
 - Take a photo with the phone's camera when it needs to see something.
 - Move and turn. There is no robot body yet, so movement is only simulated.
 - Do tasks with several steps, up to 40 steps and 10 minutes for one command.
@@ -67,11 +69,45 @@ when it hears the wake word.
 
 - **Lab** is the start screen after setup. It tests the wake word and sends nothing to any
   provider. You can start and stop listening, play the last recording, and count missed and false
-  wakes.
-- **Bot mode** shows the eyes.
+  wakes. It also shows the sound level, the usual level of the room and the last noise.
+- **Bot mode** shows the eyes, as described below.
 - **Chat** shows the conversation as text. **Stop** ends the current action. **Forget
   conversation** clears the conversation, but not the saved facts.
 - **Settings** is described below.
+
+## The face in Bot mode
+
+The eyes stay in the middle of the screen. They look forward and blink, with small glances to the
+side. After 3 quiet minutes they sometimes play a short show: a fly, a sneeze, juggling, staring or
+being dizzy. With **Fall asleep after** set to 1 minute, it falls asleep before that.
+
+To spare the screen, colors are drawn softer than their names, the face drifts very slowly, and the
+eyes fade after a minute without activity.
+
+## Reactions to sounds
+
+In Bot mode, while the robot is not busy:
+
+- A sudden noise causes a glance.
+- A loud noise causes a startled and then a questioning face. It also wakes a sleeping robot, which
+  falls asleep again after 25 seconds if nothing else happens.
+- People talking nearby make it curious, and can wake it. It does not join in.
+
+A noise is a sudden rise of 12 dB above the usual level of the room. A loud noise rises at least
+22 dB and reaches a level of at least -30 dBFS (decibels relative to the loudest sound that
+can be recorded). The robot notices at most one noise in 20
+seconds. People count as talking nearby after about 12 seconds of speech within 30 seconds.
+
+With **Face and voice**, the robot sometimes says "What was that?" or "Did you hear that?". All of
+these have to be true:
+
+- The noise is loud, and no speech is heard with it or in the 1.5 seconds after it starts.
+- The 10 minutes before it were quiet: the robot noticed no noise and did nothing, and there was at
+  most a little talking (less than 3 seconds of speech within 30 seconds).
+- The time is between 08:00 and 22:00.
+- The robot has not said one of these lines in the last 30 minutes.
+
+Even then it speaks only about one time in three.
 
 ## Settings
 
@@ -161,8 +197,9 @@ some technical knowledge.
 | Camera | The camera used for photos, in Bot mode and in Chat: Front or Back. | Front |
 | Screen brightness | Brightness in Bot mode: 5, 20, 50 or 100%. | 20% |
 | Show what you said and the reply | Shows both as text under the eyes. | On |
-| Eye color | Blue, Green, Yellow, Orange, Red, Pink, Purple or White. | Blue |
-| Fall asleep after | Time without activity until the robot sleeps and the screen dims: Never, 1, 5, 15 or 30 minutes. | 5 min |
+| Eye color | Blue, Green, Yellow, Orange, Red, Pink, Purple or White, drawn in a softer shade. | Blue |
+| Fall asleep after | Time without activity until the robot sleeps and the screen dims: Never, 1, 5, 15 or 30 minutes. A loud noise or talking nearby can wake it. | 5 min |
+| React to sounds | Off: no reactions. Face only: the eyes react. Face and voice: the eyes react, and the robot sometimes says a short line. | Face and voice |
 
 ### Wake word
 
@@ -195,14 +232,15 @@ Choosing another wake word sets the four values to the recommended ones for it:
 Robot Brain has no server of its own and adds no analytics or crash reporting. The phone sends data
 directly to the services that you set up. Their own terms and privacy rules apply.
 
-The phone checks for the wake word itself. In Bot mode and Chat, this is what is sent:
+The phone checks for the wake word itself. Sound levels are also measured on the phone and are not
+sent. In Bot mode and Chat, this is what is sent:
 
 | Sent to | What | When |
 | --- | --- | --- |
 | Speech to text provider | A recording of your voice, and the wake word as a spelling hint | After a wake word, including when it was a false wake |
 | Speech to text provider | A recording of any speech the phone hears | While it keeps listening after a reply |
-| Language model provider | Your words as text or what you typed, the conversation, the personality, saved facts, recent exchanges, photos, and answers from your tools | When it works out an answer |
-| Text to speech provider | The text of the answer | When a provider voice is chosen |
+| Language model provider | Your words as text or what you typed, the phone's date, time and time zone with each message, the conversation, the personality, saved facts, recent exchanges, photos, and answers from your tools. Also the line it said about a noise, if your next message follows within 10 minutes | When it works out an answer |
+| Text to speech provider | The text of the answer, or the line about a noise | When a provider voice is chosen |
 | Your HTTP tool addresses | The values the model filled in, and your headers | When the model uses the tool |
 | Each provider | Your API key | With every request to it |
 
@@ -223,6 +261,8 @@ warns you about it.
 - There is no echo cancellation. The robot can hear its own voice or sounds from the speaker and
   react to them.
 - It listens only while the app is open on the screen.
+- The limits for noises have not been tested with real bangs or on a phone.
+- Someone talking far away can cause a glance.
 - Only Android has been built. The code has parts for iOS, which are untested.
 - Most features have had little testing on a phone.
 - The wake words are English.
