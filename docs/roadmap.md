@@ -30,11 +30,11 @@ needs its own work.
 | Spotify | Idea |
 | YouTube Music | Idea |
 | Apple Music | Idea |
-| Alarms and timers | Idea |
+| Alarms and timers in the phone's clock app | Idea |
 | Calendar | Idea |
 | Maps | Idea |
 | Messages | Idea |
-| Home Assistant | Idea |
+| Home Assistant | Planned next |
 
 To vote for an app, add a thumbs-up to its
 [GitHub issue](https://github.com/kinged007/robot-brain/issues). If there is no issue for it yet,

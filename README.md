@@ -11,10 +11,13 @@ command, and the phone answers aloud, using the AI services that you connect to 
 - Keep listening for a short time after an answer, so that you can reply without the wake word.
 - Show a face in **Bot mode**: two eyes with expressions, in a color you choose. They fall asleep
   when nothing happens.
+- React to sudden noises and to people talking nearby.
+- Know the date and time, from the phone's clock.
 - Take a photo with the phone's camera when it needs to see something.
 - Move and turn. There is no robot body yet, so movement is only simulated.
 - Do tasks with several steps, up to 40 steps and 10 minutes for one command.
 - Remember facts that you tell it.
+- Tell the weather, set timers and reminders, look things up on Wikipedia and roll dice.
 - Call web addresses that you set up as tools, for example to control something in your home.
 
 ## Get started
@@ -67,11 +70,69 @@ when it hears the wake word.
 
 - **Lab** is the start screen after setup. It tests the wake word and sends nothing to any
   provider. You can start and stop listening, play the last recording, and count missed and false
-  wakes.
-- **Bot mode** shows the eyes.
+  wakes. It also shows the sound level, the usual level of the room and the last noise.
+- **Bot mode** shows the eyes, as described below.
 - **Chat** shows the conversation as text. **Stop** ends the current action. **Forget
   conversation** clears the conversation, but not the saved facts.
 - **Settings** is described below.
+
+## The face in Bot mode
+
+The eyes look forward from the middle of the screen and blink, with small glances to the side. When
+nothing is going on, they sometimes show a quiet expression of their own, such as a yawn or a bored
+look.
+
+While it is awake and alone, it also plays short shows, for about a tenth of that time. The first
+comes after about two minutes. There are nine: ping pong, a fly, peeking in from the edges, running
+around the edges, bouncing like a screen saver, a sneeze, juggling, staring and being dizzy. With
+**Fall asleep after** set to 1 minute, it falls asleep before the first one.
+
+To spare the screen, colors are drawn softer than their names, the face drifts very slowly, and the
+eyes fade after a minute without activity.
+
+## Reactions to sounds
+
+In Bot mode, while the robot is not busy:
+
+- A sudden noise causes a glance.
+- A loud noise causes a startled and then a questioning face. It also wakes a sleeping robot, which
+  falls asleep again after 25 seconds if nothing else happens.
+- People talking nearby make it curious, and can wake it. It does not join in.
+
+A noise is a sudden rise of 12 dB above the usual level of the room. A loud noise rises at least
+22 dB and reaches a level of at least -30 dBFS (decibels relative to the loudest sound that
+can be recorded). The robot notices at most one noise in 20
+seconds. People count as talking nearby after about 12 seconds of speech within 30 seconds.
+
+With **Face and voice**, the robot sometimes says "What was that?" or "Did you hear that?". All of
+these have to be true:
+
+- The noise is loud, and no speech is heard with it or in the 1.5 seconds after it starts.
+- The 10 minutes before it were quiet: the robot noticed no noise and did nothing, and there was at
+  most a little talking (less than 3 seconds of speech within 30 seconds).
+- The time is between 08:00 and 22:00.
+- The robot has not said one of these lines in the last 30 minutes.
+
+Even then it speaks only about one time in three.
+
+## Ready-made tools
+
+These work without any setup, except that the weather needs your home place. All are on at first.
+The language model has to support tools.
+
+| Tool | What to say, for example | Good to know |
+| --- | --- | --- |
+| Weather | "Hey robot, will it rain tomorrow?" | Today and the next three days. |
+| Timers and reminders | "Hey robot, remind me in ten minutes to check the oven." | Rings three times, then speaks. |
+| Look things up | "Hey robot, look up the Eiffel Tower." | A short summary from Wikipedia. |
+| Dice and coin | "Hey robot, flip a coin." | Also rolls dice and picks from your list. |
+
+**Home place:** open **Settings**, and under **Tools** and **Weather** type a few letters of your town
+and tap it. Without it, name the town when you ask. The app does not read the phone's location.
+
+**Timers** ring only while the app is open on the screen. A missed one is announced when you open the
+app again, with its time. To stop the ringing, tap the screen in Bot mode, press **Stop** in Chat, or
+say the wake word in either.
 
 ## Settings
 
@@ -128,22 +189,38 @@ once.
 This page also lists the saved facts. You can delete one or all of them. Turning memory off does not
 delete them.
 
-### Behavior and tools
+### Behavior
 
 | Setting | What it does | Default |
 | --- | --- | --- |
 | Instructions for the model (Personality) | Describes how the robot should talk and act. | "You are a friendly small robot. Answer briefly, in words that sound natural aloud." |
 | Ignore recordings without the wake phrase | Drops a recording if the text from speech to text does not contain the wake word. | On |
-| move | Lets the robot drive forwards and backwards (simulated). | On |
-| turn | Lets the robot turn (simulated). | On |
-| stop | Lets the robot stop moving. | On |
-| look | Lets the robot take a photo. This needs a model that can see images. | On |
 | Keep listening after a reply | How long you can answer without the wake word: Off, 5, 10, 20 or 30 seconds. | 10 s |
 
-### HTTP tools
+### Tools
 
-An HTTP tool is a web address that the robot may call. **Add tool** adds one. Setting one up needs
-some technical knowledge.
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Weather | Says the weather now and for the next days. | On |
+| Home place | The town used when you name none. Shown under Weather. | Not chosen |
+| By country, °C, km/h or °F, mph | The units of the weather. | By country |
+| Timers and reminders | Rings and speaks at the time you ask, while the app is open. | On |
+| Look things up | Reads a short summary from Wikipedia. | On |
+| Dice and coin | Rolls dice, flips a coin or picks from your list. | On |
+
+### Its body
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| Drive | Moves forwards and backwards (simulated). | On |
+| Turn | Turns on the spot (simulated). | On |
+| Stop | Stops moving when you ask. | On |
+| Look | Takes a photo to see what is in front of it. This needs a model that can see images. | On |
+
+### Advanced: HTTP tools
+
+Press **Advanced** to see them. An HTTP tool is a web address that the robot may call. **Add tool**
+adds one. Setting one up needs some technical knowledge.
 
 | Setting | What it does | Default |
 | --- | --- | --- |
@@ -161,8 +238,9 @@ some technical knowledge.
 | Camera | The camera used for photos, in Bot mode and in Chat: Front or Back. | Front |
 | Screen brightness | Brightness in Bot mode: 5, 20, 50 or 100%. | 20% |
 | Show what you said and the reply | Shows both as text under the eyes. | On |
-| Eye color | Blue, Green, Yellow, Orange, Red, Pink, Purple or White. | Blue |
-| Fall asleep after | Time without activity until the robot sleeps and the screen dims: Never, 1, 5, 15 or 30 minutes. | 5 min |
+| Eye color | Blue, Green, Yellow, Orange, Red, Pink, Purple or White, drawn in a softer shade. | Blue |
+| Fall asleep after | Time without activity until the robot sleeps and the screen dims: Never, 1, 5, 15 or 30 minutes. A loud noise or talking nearby can wake it. | 5 min |
+| React to sounds | Off: no reactions. Face only: the eyes react. Face and voice: the eyes react, and the robot sometimes says a short line. | Face and voice |
 
 ### Wake word
 
@@ -195,17 +273,21 @@ Choosing another wake word sets the four values to the recommended ones for it:
 Robot Brain has no server of its own and adds no analytics or crash reporting. The phone sends data
 directly to the services that you set up. Their own terms and privacy rules apply.
 
-The phone checks for the wake word itself. In Bot mode and Chat, this is what is sent:
+The phone checks for the wake word itself. Sound levels are also measured on the phone and are not
+sent. This is what is sent:
 
 | Sent to | What | When |
 | --- | --- | --- |
 | Speech to text provider | A recording of your voice, and the wake word as a spelling hint | After a wake word, including when it was a false wake |
 | Speech to text provider | A recording of any speech the phone hears | While it keeps listening after a reply |
-| Language model provider | Your words as text or what you typed, the conversation, the personality, saved facts, recent exchanges, photos, and answers from your tools | When it works out an answer |
-| Text to speech provider | The text of the answer | When a provider voice is chosen |
+| Language model provider | Your words as text or what you typed, the phone's date, time and time zone with each message, the conversation, the personality, saved facts, recent exchanges, photos, and answers from your tools. Also the line it said about a noise or a timer, if your next message follows within 10 minutes | When it works out an answer |
+| Text to speech provider | The text of the answer, or the line about a noise or a timer | When a provider voice is chosen |
+| Open-Meteo (weather) | The name of a town, or the coordinates of a place | When you ask about the weather, and while you search for your home place |
+| Wikipedia | The topic | When it looks something up |
 | Your HTTP tool addresses | The values the model filled in, and your headers | When the model uses the tool |
 | Each provider | Your API key | With every request to it |
 
+- Open-Meteo and Wikipedia need no key and no account.
 - A recording can start up to 2.5 seconds before the wake word, so it can contain what was said just
   before.
 - The last recording stays on the phone, so that the Lab screen can play it.
@@ -213,7 +295,7 @@ The phone checks for the wake word itself. In Bot mode and Chat, this is what is
   anywhere depends on the engine and voice on your phone.
 - A recording ends after a short silence and is at most 3 minutes long.
 
-Settings and memory are stored on the phone. API keys and tool headers are kept in the phone's
+Settings, memory and timers are stored on the phone. API keys and tool headers are kept in the phone's
 secure storage. A plain `http` address outside your home network sends data unencrypted, and the app
 warns you about it.
 
@@ -223,6 +305,8 @@ warns you about it.
 - There is no echo cancellation. The robot can hear its own voice or sounds from the speaker and
   react to them.
 - It listens only while the app is open on the screen.
+- The limits for noises have not been tested with real bangs or on a phone.
+- Someone talking far away can cause a glance.
 - Only Android has been built. The code has parts for iOS, which are untested.
 - Most features have had little testing on a phone.
 - The wake words are English.
@@ -234,6 +318,13 @@ warns you about it.
 - [Build and develop the app](app/README.md)
 - [Moving from the phone to an own device](docs/own-device.md)
 - [Roadmap](docs/roadmap.md)
+
+## Credits
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Location data based on
+[GeoNames](https://www.geonames.org/). Open-Meteo without a key is for
+[non-commercial use](https://open-meteo.com/en/terms) only.
 
 ## Licence
 
