@@ -53,7 +53,7 @@ function expressive(color: string, expression: Expression, motion: Motion): Face
       return pair(eye(130, 130, color), motion);
     case 'curious':
       return { eyes: [eye(80, 90, color), eye(110, 140, color)], motion };
-    case 'neutral':
+    default:
       return pair(eye(90, 110, color), motion);
   }
 }

@@ -147,3 +147,8 @@ test('a change between the two text to speech only schemas clears the voice', ()
   const brain = { ...settings.brain, providers: [{ ...provider, schema: 'elevenlabs' as const }] };
   expect(fitToSchema(brain, { ...provider, schema: 'deepgram' }).tts).toEqual({ kind: 'device' });
 });
+
+test('saved settings with the removed expression tool still load', () => {
+  const brain = { enabledTools: ['move', 'set_expression'] };
+  expect(parseSettings({ brain }).brain.enabledTools).toEqual(['move']);
+});

@@ -18,7 +18,7 @@ export function config(patch: Partial<BrainConfig> = {}): BrainConfig {
     stt: { providerId: 'o', model: 'stt' },
     tts: { kind: 'device' },
     personality: 'Be cheerful.',
-    enabledTools: ['move', 'turn', 'stop', 'look', 'set_expression'],
+    enabledTools: ['move', 'turn', 'stop', 'look'],
     httpTools: [],
     discardWithoutPhrase: true,
     ...patch,
@@ -172,5 +172,5 @@ export function setup(start: BrainConfig = config()) {
     brain.sendText(text);
     await settle();
   };
-  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, ends, capture, hear, say };
+  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, ends, capture, hear, say, brainEvents: deps.events };
 }

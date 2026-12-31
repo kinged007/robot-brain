@@ -13,9 +13,9 @@ import {
 } from './http';
 import { openai } from './openai';
 import { systemPrompt } from './prompt';
-import { sentenceSplitter, speaker, Voice } from './speech';
+import { expressionTags, sentenceSplitter, speaker, Voice } from './speech';
 import { END_CONVERSATION, runTool, Toolbox, toolbox } from './tools';
-import type { Brain, BrainConfig, BrainDeps, BrainState, LlmConfig, Provider, SttConfig } from './types';
+import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
 export const MAX_ROUNDS = 6;
@@ -440,16 +440,36 @@ export class RobotBrain implements Brain {
       }
     };
     let reply = '';
-    const splitter = sentenceSplitter(speech.add);
-    const onText = (delta: string) => {
-      if (signal.aborted) return;
-      reply += delta;
-      splitter.push(delta);
+    /** The mood that starts with the next sentence. */
+    let mood: Expression | null = null;
+    const splitter = sentenceSplitter((sentence) => {
+      const expression = mood;
+      mood = null;
+      speech.add(sentence, expression ? () => events.onExpression(expression) : undefined);
+    });
+    const show = (text: string) => {
+      // A removed tag must not leave two spaces.
+      reply += !reply || /\s$/.test(reply) ? text.trimStart() : text;
+      splitter.push(text);
       events.onReply(reply.trim());
+    };
+    const tags = expressionTags(show, (expression) => {
+      splitter.flush();
+      mood = expression;
+    });
+    const onText = (delta: string) => {
+      if (!signal.aborted) tags.push(delta);
+    };
+    const flush = () => {
+      tags.end();
+      splitter.flush();
+      // A tag with no words after it.
+      if (mood) speech.add('', ((expression) => () => events.onExpression(expression))(mood));
+      mood = null;
     };
     const say = (text: string) => {
       onText(reply ? ` ${text}` : text);
-      splitter.flush();
+      flush();
     };
 
     try {
@@ -468,7 +488,7 @@ export class RobotBrain implements Brain {
           history.push(answer.message!, ...chat.results(results), chat.assistant(ENDED));
           break;
         }
-        splitter.flush();
+        flush();
 
         if (answer.stop === 'refusal') {
           history.length = turn.start;

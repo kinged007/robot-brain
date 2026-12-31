@@ -1,13 +1,11 @@
 import type { ToolCall, ToolResult, ToolSpec } from './chat';
 import { abortable, abortError, deadline, redact } from './http';
-import type { BrainConfig, BrainDeps, BrainState, Expression, HttpTool } from './types';
+import type { BrainConfig, BrainDeps, BrainState, HttpTool } from './types';
 
 export const MAX_DISTANCE_CM = 200;
 export const MAX_TURN_DEGREES = 360;
 export const MAX_RESULT_CHARS = 4000;
 const HTTP_TIMEOUT_MS = 15_000;
-
-const EXPRESSIONS: Expression[] = ['neutral', 'happy', 'sad', 'surprised', 'curious'];
 
 const object = (properties: Record<string, unknown> = {}) => ({
   type: 'object',
@@ -28,11 +26,6 @@ const BUILT_IN: Record<string, ToolSpec> = {
   },
   stop: { name: 'stop', description: 'Stop moving.', parameters: object() },
   look: { name: 'look', description: 'Take a photo with your camera and see what is in front of you.', parameters: object() },
-  set_expression: {
-    name: 'set_expression',
-    description: 'Change the expression on your face.',
-    parameters: object({ expression: { type: 'string', enum: EXPRESSIONS } }),
-  },
 };
 
 /** Always sent, and not one of the tools that can be switched off. */
@@ -124,12 +117,8 @@ async function run(
       const photo = await abortable(deps.camera.takePhoto(signal), signal);
       return { content: 'Photo taken.', photo };
     }
-    default: {
-      const expression = EXPRESSIONS.find((e) => e === input.expression);
-      if (!expression) throw new Error(`expression must be one of: ${EXPRESSIONS.join(', ')}.`);
-      deps.events.onExpression(expression);
-      return { content: 'Done.' };
-    }
+    default:
+      throw new Error(`There is no tool called ${name}.`);
   }
 }
 

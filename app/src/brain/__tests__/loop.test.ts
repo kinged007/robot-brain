@@ -66,7 +66,7 @@ test('anthropic: tools, thinking blocks and caching', async () => {
       [
         thinking,
         { type: 'tool_use', id: 't1', name: 'move', input: { centimeters: -30 } },
-        { type: 'tool_use', id: 't2', name: 'set_expression', input: { expression: 'happy' } },
+        { type: 'tool_use', id: 't2', name: 'stop', input: {} },
         { type: 'tool_use', id: 't3', name: 'turn', input: { degrees: 'left' } },
         { type: 'tool_use', id: 't4', name: 'look', input: {} },
       ],
@@ -78,7 +78,6 @@ test('anthropic: tools, thinking blocks and caching', async () => {
   await s.say('look around');
   await s.say('sure?');
 
-  expect(s.log).toContain('face happy');
   const [first, second, third] = s.chats();
   expect(first.url).toBe('https://api.anthropic.com/v1/messages');
   expect(first.headers).toMatchObject({ 'x-api-key': 'secret-key-a', 'anthropic-version': '2026-10-21' });
@@ -91,7 +90,7 @@ test('anthropic: tools, thinking blocks and caching', async () => {
   expect(second.body.messages[1].content[0]).toEqual(thinking);
   expect(second.body.messages[2].content).toMatchObject([
     { tool_use_id: 't1', content: 'Moved -30 cm' },
-    { tool_use_id: 't2', content: 'Done.' },
+    { tool_use_id: 't2', content: 'Stopped.' },
     { tool_use_id: 't3', content: 'degrees must be a number.', is_error: true },
     {
       tool_use_id: 't4',

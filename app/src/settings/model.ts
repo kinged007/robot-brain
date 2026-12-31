@@ -22,7 +22,7 @@ export type DeviceSettings = {
 
 export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 
-export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 'set_expression'];
+export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
 

@@ -1,3 +1,4 @@
+import type { Expression } from './types';
 import type { Audio } from './audioApi';
 import { abortable } from './http';
 
@@ -64,6 +65,36 @@ export function stripMarkdown(text: string): string {
   return /[\p{L}\p{N}]/u.test(plain) ? plain : '';
 }
 
+export const EXPRESSIONS: Expression[] = [
+  'neutral', 'happy', 'laughing', 'excited', 'love', 'proud', 'playful', 'shy', 'curious', 'amazed', 'surprised',
+  'confused', 'skeptical', 'suspicious', 'worried', 'scared', 'sad', 'angry', 'annoyed', 'bored', 'sleepy',
+];
+
+const LONGEST_TAG = Math.max(...EXPRESSIONS.map((name) => name.length)) + '[  ]'.length;
+
+/** Takes tags such as `[happy]` out of streamed text. */
+export function expressionTags(onText: (text: string) => void, onTag: (expression: Expression) => void) {
+  let buffer = '';
+  const push = (delta: string, end = false) => {
+    buffer += delta;
+    for (let at = buffer.indexOf('['); at >= 0; at = buffer.indexOf('[')) {
+      if (at) onText(buffer.slice(0, at));
+      buffer = buffer.slice(at);
+      const close = buffer.indexOf(']');
+      // A tag can be split between two chunks, so its possible start is held back.
+      if (close < 0 && !end && buffer.length < LONGEST_TAG) return;
+      const name = buffer.slice(1, close).trim().toLowerCase();
+      const expression = close > 0 ? EXPRESSIONS.find((e) => e === name) : undefined;
+      if (expression) onTag(expression);
+      else onText('[');
+      buffer = buffer.slice(expression ? close + 1 : 1);
+    }
+    if (buffer) onText(buffer);
+    buffer = '';
+  };
+  return { push, end: () => push('', true) };
+}
+
 export type Voice = {
   /** Absent for the device voice. */
   synthesize?(text: string): Promise<Audio>;
@@ -79,7 +110,7 @@ export function speaker(
   /** `fallback`: the device voice takes over. */
   onError: (error: unknown, fallback: boolean) => void,
 ) {
-  const queue: { text: string; audio?: Promise<Audio | null> }[] = [];
+  const queue: { text: string; audio?: Promise<Audio | null>; onPlay?: () => void }[] = [];
   let running: Promise<void> | null = null;
   let useDevice = !voice.synthesize;
 
@@ -97,11 +128,12 @@ export function speaker(
   async function run() {
     while (queue.length && !signal.aborted) {
       prepare();
-      const { text, audio } = queue.shift()!;
+      const { text, audio, onPlay } = queue.shift()!;
       prepare();
       try {
         const ready = audio ? await abortable(audio, signal) : null;
         onStart();
+        onPlay?.();
         let played = false;
         if (ready) {
           try {
@@ -120,10 +152,12 @@ export function speaker(
   }
 
   return {
-    add(sentence: string) {
+    /** `onPlay` runs when the sentence starts to be heard, or at once without a sentence. */
+    add(sentence: string, onPlay?: () => void) {
       const text = stripMarkdown(sentence);
-      if (!text || signal.aborted) return;
-      queue.push({ text });
+      if (signal.aborted) return;
+      if (!text) return onPlay?.();
+      queue.push({ text, onPlay });
       prepare();
       running ??= run();
     },
