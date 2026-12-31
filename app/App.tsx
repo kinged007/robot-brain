@@ -2,6 +2,7 @@ import { useAudioStream } from 'expo-audio';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { assistant } from './src/assistant/assistant';
 import { REQUESTED_SAMPLE_RATE } from './src/defaults';
@@ -55,13 +56,13 @@ export default function App() {
   }, [talking]);
 
   return (
-    <>
+    <SafeAreaProvider>
       <StatusBar style="light" hidden={screen === 'bot'} />
       {screen === 'bot' && <BotScreen snapshot={snapshot} onExit={toLab} />}
       {screen === 'chat' && <ChatScreen followUp={snapshot.followUp} onExit={toLab} />}
       {screen === 'settings' && <SettingsScreen wake={snapshot.settings} onExit={toLab} />}
       {screen === 'setup' && <SetupScreen onDone={setScreen} />}
       {screen === 'lab' && <LabScreen snapshot={snapshot} onOpen={setScreen} />}
-    </>
+    </SafeAreaProvider>
   );
 }

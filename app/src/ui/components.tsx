@@ -2,10 +2,8 @@ import { ReactNode, useEffect } from 'react';
 import {
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Switch,
   Text,
@@ -13,9 +11,7 @@ import {
   TextInputProps,
   View,
 } from 'react-native';
-
-export const TOP_PADDING =
-  Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) + 16 : 64;
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export function useBack(onBack: () => void): void {
   useEffect(() => {
@@ -27,14 +23,29 @@ export function useBack(onBack: () => void): void {
   }, [onBack]);
 }
 
+export function Screen({ children }: { children: ReactNode }) {
+  const { top, bottom, left, right } = useSafeAreaInsets();
+  return (
+    <View
+      style={[
+        styles.screen,
+        { paddingTop: top, paddingBottom: bottom, paddingLeft: left, paddingRight: right },
+      ]}>
+      <KeyboardAvoidingView style={styles.grow} behavior="padding">
+        {children}
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
 export function Page({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior="padding">
+    <Screen>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.title}>{title}</Text>
         {children}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </Screen>
   );
 }
 
@@ -121,7 +132,7 @@ export function Toggle({
 
 export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#14141a' },
-  content: { padding: 16, paddingTop: TOP_PADDING, paddingBottom: 48, gap: 12 },
+  content: { padding: 16, paddingBottom: 32, gap: 12 },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   grow: { flex: 1 },
   field: { gap: 4 },
