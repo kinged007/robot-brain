@@ -44,4 +44,5 @@ you can open one.
 
 - iOS build and testing.
 - Echo cancellation.
+- Show the licence texts of the included parts in the app, so that an APK can be published.
 - [An own device instead of a phone](own-device.md).

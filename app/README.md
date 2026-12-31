@@ -21,8 +21,10 @@ npm run models       # downloads and verifies the two keyword models and the VAD
 The models are not committed. They are bundled into the app, so it works offline once installed.
 
 Each wake phrase has its own keyword model and detection values: the sherpa-onnx `zh-en` model
-(`assets/models/zhen`) or the `gigaspeech` model (`assets/models/gigaspeech`). The `zh-en` archive
-contains no licence file, so its terms must be settled before any public release.
+(`assets/models/zhen`) or the `gigaspeech` model (`assets/models/gigaspeech`). Their authors list both
+under [Apache 2.0](https://github.com/k2-fsa/sherpa-onnx/issues/3802#issuecomment-6415898531), which
+[covers the whole `zh-en` model directory](https://github.com/k2-fsa/sherpa-onnx/issues/3802#issuecomment-7663255872)
+although its archive contains no licence file.
 
 ## Run on a phone
 

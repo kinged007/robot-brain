@@ -239,7 +239,24 @@ warns you about it.
 
 The code is under the [MIT licence](LICENSE).
 
-The wake word models and the voice detection model are downloaded separately when the app is built,
-and this licence does not cover them. The terms of the `zh-en` model, which "hey robot" and "hey
-jarvis" use, are unclear because its archive has no licence file (see
-[app/README.md](app/README.md#setup)). Do not redistribute built APKs until this is settled.
+The wake word models and the voice detection model are downloaded separately when the app is built
+and have their own licences. According to their authors, both wake word models are under Apache 2.0
+([`zh-en`](https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20),
+[`gigaspeech`](https://www.modelscope.cn/models/pkufool/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01),
+[statement for both](https://github.com/k2-fsa/sherpa-onnx/issues/3802#issuecomment-6415898531)).
+The `zh-en` archive contains no licence file; a
+[collaborator states](https://github.com/k2-fsa/sherpa-onnx/issues/3802#issuecomment-7663255872)
+that the licence covers the whole model directory. The voice detection model, Silero VAD, is under
+the [MIT licence](https://github.com/snakers4/silero-vad/blob/master/LICENSE).
+
+If you want to use the models commercially, check the training data question yourself. The
+`gigaspeech` model was trained on [GigaSpeech](https://huggingface.co/datasets/speechcolab/gigaspeech),
+whose recordings are for non-commercial research and education. The dataset page says that a model's
+licence is independent of the dataset's, and that such models may be eligible for a commercial
+licence. No statement of the training data of the `zh-en` model was found.
+
+A built APK contains these models and other parts, such as
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE) (Apache 2.0),
+[onnxruntime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) (MIT) and
+[`@siteed/sherpa-onnx.rn`](https://github.com/deeeed/audiolab/blob/main/LICENSE) (MIT). The app does
+not include their licence texts yet, so add those before you pass an APK on.
