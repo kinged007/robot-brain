@@ -26,7 +26,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.example.robotbrain",
-      "versionCode": 5,
+      "versionCode": 6,
       "blockedPermissions": [
         "android.permission.WRITE_SETTINGS",
         "android.permission.READ_EXTERNAL_STORAGE",
