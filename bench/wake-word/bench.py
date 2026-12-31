@@ -21,7 +21,7 @@ import numpy as np
 import sherpa_onnx
 from sherpa_onnx import text2token
 
-from generate import CASES, COMMANDS, CONDITIONS, PHRASES, SPEEDS, SR, Babble, mix
+from generate import CASES, COMMANDS, CONDITIONS, PHRASES, SR, Babble, mix
 
 HERE = Path(__file__).parent
 GIGA = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -236,7 +236,7 @@ def run(data, plan):
             by[key(row)] = row
             if i % 10 == 9:
                 print(f"  {i + 1}/{len(jobs)} after {time.time() - began:.0f} s", flush=True)
-    return [summarize(c, p, {k: by[key(dict(config=c, pid=p, split=s, kind=k, limit=l))] for k, l in kinds.items()})
+    return [summarize(c, p, {k: by[key(dict(config=c, pid=p, split=s, kind=k, limit=limit))] for k, limit in kinds.items()})
             for c, p, s, kinds in plan]
 
 
