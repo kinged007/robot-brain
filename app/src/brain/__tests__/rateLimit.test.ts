@@ -195,3 +195,28 @@ test.each([false, true])('keeps up with a tokens-per-minute limit at one command
   expect(s.deps.body.turn).toHaveBeenCalledTimes(60);
   expect(s.log.filter((l) => l === 'speak Turned left.')).toHaveLength(60);
 });
+
+test.each([false, true])('a task of 30 steps finishes within 8000 tokens per minute, memory %s', async (on) => {
+  const memory = createMemory({ read: async () => null, write: () => {} });
+  const s = setup(config({ memory: on, llm: { providerId: 'o', model: 'llm', maxTokens: 1024 } }), memory);
+  let tokens = 8000;
+  let last = Date.now();
+  let steps = 0;
+  const step = (request: Request) => {
+    tokens = Math.min(8000, tokens + ((Date.now() - last) * 8000) / 60_000);
+    last = Date.now();
+    const cost = Math.ceil(JSON.stringify(request.body).length / 4) + request.body.max_tokens;
+    if (cost > tokens) {
+      const wait = `${(((cost - tokens) * 60) / 8000).toFixed(2)}s`;
+      return json({ error: { message: tpm(8000, cost, wait) } }, 429);
+    }
+    tokens -= cost;
+    return stream([steps++ < 30 ? openaiReply('', [['turn', { degrees: 30 }]]) : openaiReply('Found it.')]);
+  };
+  for (let i = 0; i < 200; i++) s.replies.push(step);
+  s.brain.sendText('find the cat');
+  await run(9 * 60_000);
+  expect(s.errors).toEqual([]);
+  expect(s.deps.body.turn).toHaveBeenCalledTimes(30);
+  expect(s.log.at(-1)).toBe('speak Found it.');
+});

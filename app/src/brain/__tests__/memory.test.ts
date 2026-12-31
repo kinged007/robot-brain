@@ -179,3 +179,18 @@ test('a longer capture replaces the remembered exchange of the shorter one', asy
   await s.hear('hey robot go home');
   expect(memory.get().exchanges).toEqual([{ user: 'go home', reply: 'Two.' }]);
 });
+
+test('a fact saved before a long task stays when the history starts again', async () => {
+  const s = setup(claude(on), createMemory(storage()));
+  s.replies.push(remember('The cat is called Tom.'), answer('Noted.'));
+  await s.say('my cat is called Tom');
+  for (let i = 0; i < 20; i++) {
+    s.replies.push(claudeReply([{ type: 'tool_use', id: `l${i}`, name: 'look', input: {} }], 'tool_use'));
+  }
+  s.replies.push(answer('No cat.'));
+  await s.say('find my cat');
+  for (let i = 0; i < 10; i++) await settle();
+  const last = s.chats().at(-1)!.body;
+  expect(JSON.stringify(last.messages)).toContain('Facts you saved: The cat is called Tom.');
+  expect(systemOf(last)).toBe(systemOf(s.chats()[0].body));
+});
