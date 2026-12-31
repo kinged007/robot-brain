@@ -9,6 +9,8 @@ const CONFIG = {
   preRollSeconds: 2,
   graceSeconds: 0.4,
   endSilenceSeconds: 1,
+  longSpeechSeconds: 6,
+  longEndSilenceSeconds: 2.5,
   noCommandSeconds: 4,
   maxSeconds: 10,
 };

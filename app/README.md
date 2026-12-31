@@ -97,6 +97,9 @@ plain http to another address.
 The app works in portrait and landscape. **Show what you said and the reply** hides both texts in
 Bot mode.
 
+A recording ends after 1.2 s of silence, or after 2.5 s once more than 6 s have been spoken, and it
+is at most 3 minutes long.
+
 After a spoken reply the robot keeps listening for a set time (**Keep listening after a reply**):
 speech without the wake word goes to the speech provider, and the eyes are green rings. There is no
 echo cancellation, so the first 0.4 s after the reply does not start a recording. Telling the robot,

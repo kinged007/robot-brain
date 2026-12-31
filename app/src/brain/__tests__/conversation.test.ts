@@ -118,3 +118,12 @@ test('a turn that ends while a longer capture is transcribed reports its end lat
   await settle();
   expect(s.ends).toEqual([false]);
 });
+
+test('a long follow-up that mentions the phrase is kept whole', async () => {
+  const s = setup();
+  const text = 'I was telling my sister about the things we built last week. Robot arms are hard.';
+  s.brain.wake(2, true);
+  s.replies.push(openaiReply('Yes.'));
+  await s.hear(text, 2);
+  expect(s.log).toContain(`heard ${text}`);
+});

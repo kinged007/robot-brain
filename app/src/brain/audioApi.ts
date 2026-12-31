@@ -35,7 +35,9 @@ export function transcribe(
   const headers = { 'content-type': contentType, ...authHeaders(server) };
   const url = endpoint(server.provider, '/audio/transcriptions');
   const init = { method: 'POST', headers, body };
-  return exchange(fetcher, server, url, init, signal, AUDIO_TIMEOUT_MS, async (x) => {
+  // A long recording takes longer to upload and to transcribe. 32 bytes are a millisecond at 16 kHz.
+  const timeout = AUDIO_TIMEOUT_MS + wav.length / 32;
+  return exchange(fetcher, server, url, init, signal, timeout, async (x) => {
     const json = await abortable(x.response.json(), x.signal);
     if (typeof json.text !== 'string') throw new BrainError(`${server.provider.name} sent no transcript.`);
     return json.text.trim();

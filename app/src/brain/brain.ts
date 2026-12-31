@@ -38,6 +38,9 @@ const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
 
 const MIN_RETRY_TOKENS = 512;
 
+/** A follow-up is longer than this before a wake phrase only when the phrase is part of what was said. */
+const PHRASE_WITHIN_CHARS = 40;
+
 /** What Ollama, Groq, OpenRouter, vLLM and llama.cpp say when the model cannot be given tools. */
 const NO_TOOLS =
   /does not support tools\b|`?tool (calling|use)`? is not supported (with|by|for) this model|no endpoints found that support tool use|tool choice requires --enable-auto-tool-choice|tools param requires --jinja/i;
@@ -220,7 +223,9 @@ export class RobotBrain implements Brain {
     const transcript = await this.transcribe(server, config.stt, wav, wait, signal, prompt);
     if (signal.aborted) return;
 
-    const matched = afterWakePhrase(transcript, this.wakePhrase);
+    let matched = afterWakePhrase(transcript, this.wakePhrase);
+    // A long explanation that mentions the phrase must not lose what came before it.
+    if (followUp && matched !== null && transcript.length - matched.length > PHRASE_WITHIN_CHARS) matched = null;
     if (matched !== null) this.phraseHeardFor = captureId;
     const discard =
       !followUp && matched === null && config.discardWithoutPhrase && this.phraseHeardFor !== captureId;

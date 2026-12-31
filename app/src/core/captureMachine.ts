@@ -9,6 +9,9 @@ export type CaptureConfig = {
   preRollSeconds: number;
   graceSeconds: number;
   endSilenceSeconds: number;
+  /** After this much speech, `longEndSilenceSeconds` ends the capture: people pause while they explain. */
+  longSpeechSeconds: number;
+  longEndSilenceSeconds: number;
   noCommandSeconds: number;
   maxSeconds: number;
 };
@@ -44,6 +47,8 @@ type Active = {
   length: number;
   sinceWake: number;
   heardCommand: boolean;
+  /** How much of the command was speech. */
+  spoken: number;
   handedOver: boolean;
 };
 
@@ -157,6 +162,7 @@ export class CaptureMachine {
       length: preRoll.length,
       sinceWake: 0,
       heardCommand,
+      spoken: 0,
       handedOver: false,
     };
   }
@@ -165,14 +171,17 @@ export class CaptureMachine {
     this.silence = speech ? 0 : this.silence + this.lastChunkLength;
     const active = this.active;
     if (!active) return;
-    const { graceSeconds, endSilenceSeconds, noCommandSeconds, maxSeconds } = this.config;
+    const { graceSeconds, noCommandSeconds, maxSeconds, longSpeechSeconds } = this.config;
     const rate = this.sampleRate;
     active.sinceWake += this.lastChunkLength;
     // Speech after a handed over pause cannot be the end of the wake phrase.
     if (speech && (active.handedOver || active.sinceWake > graceSeconds * rate)) {
       active.heardCommand = true;
     }
-    const paused = this.silence >= endSilenceSeconds * rate;
+    if (speech && active.heardCommand) active.spoken += this.lastChunkLength;
+    const long = active.spoken > longSpeechSeconds * rate;
+    const endSilence = long ? this.config.longEndSilenceSeconds : this.config.endSilenceSeconds;
+    const paused = this.silence >= endSilence * rate;
 
     if (active.length >= maxSeconds * rate) this.finish('max');
     else if (active.heardCommand) {
