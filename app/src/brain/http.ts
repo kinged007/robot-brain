@@ -56,7 +56,8 @@ export async function waitingForLimit<T>(
   send: () => Promise<T>,
   budget: WaitBudget,
   signal: AbortSignal,
-  maxWaitMs = MAX_WAIT_MS,
+  /** For a caller that has something better to do than this wait. */
+  giveUp?: (error: BrainError, ms: number) => boolean,
 ): Promise<T> {
   for (;;) {
     try {
@@ -64,7 +65,9 @@ export async function waitingForLimit<T>(
     } catch (error) {
       if (!(error instanceof BrainError && error.status === 429 && error.retryMs !== undefined)) throw error;
       const ms = Math.max(error.retryMs, MIN_WAIT_MS);
-      if (ms > maxWaitMs || ms > budget.left || overLimit(error.detail)) throw error;
+      if (ms > MAX_WAIT_MS || ms > budget.left || overLimit(error.detail) || giveUp?.(error, ms)) {
+        throw error;
+      }
       budget.left -= ms;
       await pause(ms, signal);
     }
