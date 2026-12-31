@@ -17,7 +17,7 @@ export type Tone = 'eye' | 'white' | 'red' | 'water' | 'pink';
 export type Part = {
   id: string;
   shape: Shape;
-  /** Offset of the centre from the centre of the group. */
+  /** Offset of the centre from the middle of the area. */
   dx: number;
   dy: number;
   w: number;
@@ -36,24 +36,47 @@ export type Part = {
   opacity: number;
   tone: Tone;
   text?: string;
+  /** Does not move with the gaze. */
+  loose?: boolean;
+  /**
+   * The place of a group of `bw` by `bh` around the part: -1 touches the left or top border and 1
+   * the other one, in any orientation. 0 is the middle. `dx` and `dy` come on top.
+   */
+  px: number;
+  py: number;
+  bw: number;
+  bh: number;
 };
 
-/**
- * A part in a group of `bw` by `bh`. `x` and `y` are the place of the group in the free space of
- * the area: 0 touches the left or top border and 1 the other one, in any orientation. Values
- * outside that range are partly or fully outside the area.
- */
-export type Item = Part & { x: number; y: number; bw: number; bh: number };
-
-export type Pose = Item[];
+export type Gaze = { x: number; y: number };
 
 /**
- * `ms` is the time until the next frame. A `linear` frame moves at one speed for all of it, and
- * other frames arrive early and hold.
+ * The whole face wanders this far, on top of the gaze and too slowly to notice, so that the same
+ * pixels are not lit all the time.
  */
-export type Frame = { pose: Pose; ms: number; linear?: boolean };
+export const DRIFT = { limit: 0.03, ms: 60000 };
 
-export type Area = { width: number; height: number };
+export const driftTarget = (random: () => number): Gaze => ({
+  x: (random() * 2 - 1) * DRIFT.limit,
+  y: (random() * 2 - 1) * DRIFT.limit,
+});
+
+/** How far the eyes look from the middle outside acts. */
+export const GAZE_LIMIT: Gaze = { x: 0.12, y: 0.08 };
+
+export type Frame = {
+  face: Part[];
+  /** Straight ahead if not given. */
+  gaze?: Gaze;
+  /** How long until the next frame. */
+  ms: number;
+  /** How long the parts take to get there. */
+  move?: number;
+  /** At one speed. Otherwise they start and end slowly. */
+  linear?: boolean;
+  /** Comes with a blink. */
+  wink?: boolean;
+};
 
 export function part(id: string, changes: Partial<Part> = {}): Part {
   return {
@@ -73,26 +96,12 @@ export function part(id: string, changes: Partial<Part> = {}): Part {
     tilt: 0,
     opacity: 1,
     tone: 'eye',
+    px: 0,
+    py: 0,
+    bw: 0,
+    bh: 0,
     ...changes,
   };
 }
 
-/** The group is as large as its parts, unless a size is given. */
-export function at(parts: Part[], x: number, y: number, box?: [number, number]): Pose {
-  const bw = box?.[0] ?? 2 * Math.max(...parts.map((p) => Math.abs(p.dx) + p.w / 2));
-  const bh = box?.[1] ?? 2 * Math.max(...parts.map((p) => Math.abs(p.dy) + p.h / 2));
-  return parts.map((p) => ({ ...p, x, y, bw, bh }));
-}
-
-/** Centre and size in the units of the area. */
-export function place(item: Item, { width, height }: Area) {
-  const unit = Math.min(width, height);
-  const along = (position: number, size: number, box: number, offset: number) =>
-    (box * unit) / 2 + position * (size - box * unit) + offset * unit;
-  return {
-    cx: along(item.x, width, item.bw, item.dx),
-    cy: along(item.y, height, item.bh, item.dy),
-    width: item.w * unit,
-    height: item.h * unit,
-  };
-}
+export type Area = { width: number; height: number };

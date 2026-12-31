@@ -22,6 +22,9 @@ const glints = (size: number, dy = 0): Part[] =>
 const mark = (id: string, text: string, changes: Partial<Part>): Part =>
   part(id, { shape: 'text', text, w: 0.12, h: 0.14, ...changes });
 
+/** Wide eyes after a loud noise. */
+export const startled = (): Part[] => pair({ w: 0.3, h: 0.44, radius: 0.42 });
+
 export const EXPRESSIONS: Record<Expression, () => Part[]> = {
   neutral: () => pair(),
   happy: () => pair({ h: 0.3, radius: 0.45, radiusBottom: 0.2, lidBottom: 0.5, arched: true }),

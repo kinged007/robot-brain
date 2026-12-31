@@ -61,6 +61,76 @@ test.each([
   expect(s.chats()[2].body.messages.map((m: any) => m.content).slice(1)).toEqual(['hi', 'Hi.', 'again']);
 });
 
+test.each([
+  ['requests per minute', 'Rate limit reached on requests per minute (RPM): Limit 30, Used 30, Requested 1.'],
+  ['an unstated reason', 'slow down'],
+  ['tokens per minute', tpm(8000, 2000)],
+])('a follow-up that meets a limit on %s is answered after the wait, with the conversation', async (_, message) => {
+  const s = setup();
+  s.replies.push(openaiReply('Hi.'), openaiReply('Sunny.'), reject(429, message, { 'retry-after': '8' }), openaiReply('Rain.'));
+  await say(s, 'hi');
+  await say(s, 'weather today?');
+  await say(s, 'and tomorrow?');
+  await run(8000);
+  expect(s.log).toContain('speak Rain.');
+  expect(s.errors).toEqual([]);
+  expect(s.chats()[3].body.messages).toEqual(s.chats()[2].body.messages);
+});
+
+test('a longer wait than for tokens is kept for other limits', async () => {
+  const s = setup();
+  s.replies.push(openaiReply('Hi.'), reject(429, 'requests per minute (RPM)', { 'retry-after': '18' }), openaiReply('Ok.'));
+  await say(s, 'hi');
+  await say(s, 'again');
+  await run(18_000);
+  expect(s.log).toContain('speak Ok.');
+  expect(s.chats()[2].body.messages).toEqual(s.chats()[1].body.messages);
+});
+
+const contents = (request: Request) => request.body.messages.slice(1).map((m: any) => m.content);
+
+describe.each([false, true])('a limit that drops the older history, memory %s', (on) => {
+  const start = async () => {
+    const memory = createMemory({ read: async () => null, write: () => {} });
+    const s = setup(config({ memory: on }), memory);
+    s.replies.push(openaiReply('Hi.'), openaiReply('Sunny.'));
+    await say(s, 'hi');
+    await say(s, 'weather today?');
+    return s;
+  };
+
+  test.each([
+    ['413', reject(413)],
+    ['429 for its size', reject(429, tpm(8000, 9000, '1s'))],
+    ['tokens per minute after 11 s', reject(429, tpm(8000, 2000, '11s'))],
+  ])('keeps the latest exchange after %s', async (_, rejection) => {
+    const s = await start();
+    s.replies.push(rejection, openaiReply('Rain.'));
+    await say(s, 'and tomorrow?');
+    expect(contents(s.chats()[3])).toEqual(['weather today?', 'Sunny.', 'and tomorrow?']);
+    expect(s.errors).toEqual([]);
+  });
+
+  test('drops it too when the request still does not fit', async () => {
+    const s = await start();
+    s.replies.push(reject(413), reject(413), openaiReply('Rain.'));
+    await say(s, 'and tomorrow?');
+    expect(s.chats()).toHaveLength(5);
+    expect(contents(s.chats()[4]).at(-1)).toContain('and tomorrow?');
+    expect(contents(s.chats()[4])).toHaveLength(1);
+    expect(s.errors).toEqual([]);
+  });
+});
+
+test('the kept exchange has no tool calls or results', async () => {
+  const s = setup();
+  s.replies.push(openaiReply('', move), openaiReply('There.'), reject(413), openaiReply('Ok.'));
+  await say(s, 'come here');
+  await say(s, 'thanks');
+  expect(contents(s.chats()[3])).toEqual(['come here', 'There.', 'thanks']);
+  expect(s.chats()[3].body.messages.some((m: any) => m.role === 'tool' || m.tool_calls)).toBe(false);
+});
+
 test('waits at most 30 s in one turn', async () => {
   const s = setup();
   const wait = reject(429, 'slow down', { 'retry-after': '14' });
@@ -108,7 +178,7 @@ const move: [string, unknown][] = [['move', { centimeters: 30 }]];
 test.each([
   ['413', reject(413)],
   ['429', reject(429, tpm(8000, 9000, '1s'))],
-])('openai: after %s in the middle of a turn, only the older history is dropped', async (_, rejection) => {
+])('openai: after %s in the middle of a turn, only older history is trimmed', async (_, rejection) => {
   const s = setup();
   s.replies.push(openaiReply('Hi.'), openaiReply('', move), rejection, openaiReply('Done.'));
   await say(s, 'hi');
@@ -116,6 +186,8 @@ test.each([
 
   expect(s.deps.body.move).toHaveBeenCalledTimes(1);
   expect(s.chats()[3].body.messages.slice(1)).toMatchObject([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'Hi.' },
     { role: 'user', content: 'come here' },
     { role: 'assistant', tool_calls: [{ id: 'c0' }] },
     { role: 'tool', tool_call_id: 'c0', content: 'Moved 30 cm' },
@@ -157,8 +229,9 @@ test('anthropic: repeats the command with a note when the history is too large',
   );
   await say(s, 'hi');
   await say(s, 'come here');
-  expect(s.chats()[3].body.messages).toHaveLength(1);
-  expect(s.chats()[3].body.messages[0].content[0].text).toMatch(/^\[You already did this: move 30 cm/);
+  const { messages } = s.chats()[3].body;
+  expect(messages).toHaveLength(3);
+  expect(messages[2].content[0].text).toMatch(/^\[You already did this: move 30 cm/);
   expect(s.deps.body.move).toHaveBeenCalledTimes(1);
 });
 
@@ -170,7 +243,7 @@ function tokenBucket() {
   return (request: Request) => {
     tokens = Math.min(8000, tokens + (Date.now() - last) * rate);
     last = Date.now();
-    const cost = Math.ceil(JSON.stringify(request.body).length / 4) + request.body.max_tokens;
+    const cost = Math.ceil(request.text.length / 4) + request.body.max_tokens;
     if (cost > tokens) {
       const wait = `${((cost - tokens) / rate / 1000).toFixed(2)}s`;
       return json({ error: { message: tpm(8000, cost, wait) } }, 429);
@@ -205,7 +278,7 @@ test.each([false, true])('a task of 30 steps finishes within 8000 tokens per min
   const step = (request: Request) => {
     tokens = Math.min(8000, tokens + ((Date.now() - last) * 8000) / 60_000);
     last = Date.now();
-    const cost = Math.ceil(JSON.stringify(request.body).length / 4) + request.body.max_tokens;
+    const cost = Math.ceil(request.text.length / 4) + request.body.max_tokens;
     if (cost > tokens) {
       const wait = `${(((cost - tokens) * 60) / 8000).toFixed(2)}s`;
       return json({ error: { message: tpm(8000, cost, wait) } }, 429);

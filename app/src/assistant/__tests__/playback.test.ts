@@ -1,6 +1,6 @@
 // The real listener, capture machine, wake events and assistant, with a fake microphone, keyword
 // spotter and speaker, and either a fake brain or the real brain with a fake server.
-import { config, json, openaiReply, stream } from '../../brain/testFakes';
+import { config, json, openaiReply, stream, TIME_NOTE as mockTimeNote } from '../../brain/testFakes';
 import type { BrainDeps } from '../../brain/types';
 
 const RATE = 16000;
@@ -180,7 +180,7 @@ async function mockServer(url: string, init: RequestInit) {
   const transcription = url.endsWith('/audio/transcriptions');
   await new Promise((resolve) => setTimeout(resolve, transcription ? 500 : 700));
   if (!transcription) {
-    mockWorld.turns.push(JSON.parse(init.body as string).messages.at(-1).content);
+    mockWorld.turns.push(JSON.parse((init.body as string).replace(mockTimeNote, '')).messages.at(-1).content);
     mockWorld.replies.push('Turned left.');
     return stream([mockWorld.end ? openaiReply('', [['end_conversation', {}]]) : openaiReply('Turned left.')]);
   }
@@ -500,4 +500,41 @@ test('a follow-up is sent without the wake phrase as its prompt', async () => {
   await app.run(end + 5000, replied([end + 1000, end + 1600, MORE]));
   expect(mockWorld.uploads[0]).toContain('name="prompt"');
   expect(mockWorld.uploads.at(-1)).not.toContain('name="prompt"');
+});
+
+test('a remark shows its own face and caption, and leaves Chat as it was', async () => {
+  mockWorld.realBrain = true;
+  // Makes the one chance in three certain.
+  jest.spyOn(Math, 'random').mockReturnValue(0);
+  jest.setSystemTime(new Date(2026, 5, 1, 12));
+  jest.resetModules();
+  const stores = jest.requireActual('../../ui/createStore') as typeof import('../../ui/createStore');
+  let view!: () => import('../view').View;
+  jest.doMock('../../ui/createStore', () => ({
+    createStore: (initial: object) => {
+      const store = stores.createStore(initial);
+      if ('messages' in initial) view = store.get as typeof view;
+      return store;
+    },
+  }));
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { assistant } = require('../assistant') as typeof import('../assistant');
+  assistant.configure(config(), 'hey robot', 0);
+  app = { detach: () => {} } as typeof app;
+  assistant.sendText('tell me a joke');
+  await jest.advanceTimersByTimeAsync(5000);
+  const messages = view().messages;
+  expect(view().reply).toBe('Turned left.');
+
+  assistant.remark(new AbortController().signal);
+  await jest.advanceTimersByTimeAsync(500);
+  expect(view()).toMatchObject({
+    state: 'speaking',
+    expression: 'curious',
+    transcript: '',
+    reply: 'What was that?',
+  });
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(view()).toMatchObject({ state: 'idle', transcript: '', reply: 'What was that?' });
+  expect(view().messages).toBe(messages);
 });

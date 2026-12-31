@@ -1,15 +1,21 @@
 import { fetch } from 'expo/fetch';
 import { useSyncExternalStore } from 'react';
 
+import { AppState } from 'react-native';
+
 import { Brain, BrainConfig, createBrain } from '../brain';
+import { createAlarms } from '../brain/alarms';
 import { createAudioOut } from '../device/audioOut';
 import { createSimulatedBody } from '../device/body';
 import { camera } from '../device/camera';
+import { createRemarks } from '../core/surroundings';
+import { wakeFeedback } from '../listener/feedback';
 import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
 import { gateAudioOut } from './gatedAudioOut';
 import { memory } from './memory';
+import { timers } from './timers';
 import { INITIAL_VIEW, reduce, ViewEvent } from './view';
 
 const ERROR_MS = 6000;
@@ -19,8 +25,13 @@ export const useAssistantView = () => useSyncExternalStore(store.subscribe, stor
 
 let errorTimer: ReturnType<typeof setTimeout>;
 
+// The chime is the robot's own sound, which the noise detector must ignore.
+let ringing = false;
+
 function dispatch(event: ViewEvent): void {
   store.set(reduce(store.get(), event));
+  const { state, action } = store.get();
+  listener.setBusy(state !== 'idle' || action !== null || ringing);
   if (event.type === 'error' && event.message) {
     clearTimeout(errorTimer);
     errorTimer = setTimeout(() => dispatch({ type: 'error', message: null }), ERROR_MS);
@@ -36,6 +47,7 @@ let brain: Brain | null = null;
 let config: { brain: BrainConfig; wakePhrase: string } | null = null;
 let followUpSeconds = 0;
 let restored = false;
+const remarkOnNoise = createRemarks();
 // A follow-up capture can be noise, so the screen changes only when it turns out to have words.
 let unheard = false;
 
@@ -45,6 +57,7 @@ function create(): Brain {
     getApiKey,
     camera,
     memory,
+    timers,
     body,
     audioOut,
     events: {
@@ -57,6 +70,7 @@ function create(): Brain {
         dispatch({ type: 'transcript', text });
       },
       onReply: (text) => dispatch({ type: 'reply', text }),
+      onRemark: (text, about) => dispatch({ type: 'remark', text, about }),
       onDiscard: () => dispatch({ type: 'error', message: 'Ignored: no wake phrase heard' }),
       onError: (message) => dispatch({ type: 'error', message }),
       onTurnEnd: (ended) => {
@@ -82,6 +96,33 @@ function withBrain(call: (brain: Brain) => void): void {
   }
 }
 
+const alarms = createAlarms({
+  timers,
+  ready: () => {
+    const { state, action } = store.get();
+    const idle = state === 'idle' && action === null && !listener.getSnapshot().capturing;
+    return idle && AppState.currentState === 'active';
+  },
+  async chime(signal) {
+    await listener.readyForPlayback(signal);
+    if (signal.aborted) return;
+    listener.closeFollowUp();
+    dispatch({ type: 'expression', expression: 'happy' });
+    wakeFeedback(true);
+  },
+  ringing(on) {
+    ringing = on;
+    const { state, action } = store.get();
+    listener.setBusy(on || state !== 'idle' || action !== null);
+  },
+  say(line, signal) {
+    let said = false;
+    withBrain((b) => (said = b.say(line, signal, 'timer')));
+    return said;
+  },
+});
+let watching = false;
+
 export const assistant = {
   configure(brainConfig: BrainConfig, wakePhrase: string, followUp: number): void {
     followUpSeconds = followUp;
@@ -91,14 +132,24 @@ export const assistant = {
       void memory.load().then(() => dispatch({ type: 'restore', exchanges: memory.get().exchanges }));
     }
     if (brain) withBrain((b) => b.configure(brainConfig, wakePhrase));
+    if (!watching) {
+      watching = true;
+      setInterval(() => void alarms.check(), 1000);
+    }
   },
   wake(captureId: number, followUp = false): void {
     unheard = followUp;
+    if (!followUp) alarms.stop();
     if (!followUp) dispatch({ type: 'wake' });
     withBrain((b) => b.wake(captureId, followUp));
   },
   capture(captureId: number, wav: Uint8Array): void {
     withBrain((b) => b.capture(captureId, wav));
+  },
+  /** Sometimes says something about a noise. `signal` aborts when someone speaks first. */
+  remark(signal: AbortSignal): void {
+    const line = remarkOnNoise(new Date());
+    if (line) withBrain((b) => b.say(line, signal));
   },
   sendText(text: string): void {
     unheard = false;
@@ -108,6 +159,8 @@ export const assistant = {
   },
   /** Stops speech, movement, any request and the open capture. */
   cancel(): void {
+    // Going to the background must not dismiss a timer.
+    alarms.stop(AppState.currentState === 'active');
     void body.stop();
     if (brain) withBrain((b) => b.cancel());
     // The brain ignores captures until the next wake.

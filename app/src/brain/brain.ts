@@ -1,6 +1,7 @@
 import { anthropic } from './anthropic';
 import { synthesize, transcribe } from './audioApi';
 import type { ChatSchema, Message, Reply, ToolCall, ToolResult } from './chat';
+import { timeNote } from './clock';
 import {
   abortable,
   abortError,
@@ -16,7 +17,7 @@ import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { expressionTags, sentenceSplitter, speaker, Voice } from './speech';
 import { END_CONVERSATION, isMemoryTool, runTool, Toolbox, toolbox } from './tools';
-import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, SttConfig } from './types';
+import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, Remark, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
 /** The steps and the time of one command. */
@@ -27,6 +28,9 @@ export const IDLE_RESET_MS = 10 * 60_000;
 export const MAX_HISTORY_CHARS = { anthropic: 100_000, openai: 24_000 };
 /** A photo costs about this many characters' worth of tokens. */
 export const PHOTO_CHARS = 6000;
+
+/** What the model is told about why the robot spoke on its own. */
+const CAUSES: Record<Remark, string> = { noise: 'you heard a noise', timer: 'a timer or reminder rang' };
 
 const INTERRUPTED = '(The user interrupted before you finished.)';
 const ENDED = '(The conversation was ended.)';
@@ -41,6 +45,8 @@ const NO_VISION =
 const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
 
 const MIN_RETRY_TOKENS = 512;
+/** For a tokens-per-minute limit, a longer wait is avoided by trimming the older conversation. */
+const TRIM_INSTEAD_MS = 10_000;
 /** How much of what was said stays when a long task starts its history again. */
 const SAID_CHARS = 1000;
 
@@ -79,9 +85,13 @@ function cannotSee(turn: Turn, { status, detail }: BrainError): boolean {
   );
 }
 
+type LastExchange = { time: string; command: string; reply: string };
+
 type Turn = {
   captureId: number | null;
   command: string;
+  /** When the turn started, as the model reads it. */
+  time: string;
   abort: AbortController;
   done: Promise<void>;
   running: boolean;
@@ -92,6 +102,10 @@ type Turn = {
   actions: string[];
   sentPhoto: boolean;
   wait: WaitBudget;
+  /** The older history was already dropped down to the latest exchange. */
+  trimmed: boolean;
+  /** `lastExchange` before this turn, for a longer capture that replaces the turn. */
+  before: LastExchange | null;
   /** The model ended the conversation. */
   ended: boolean;
   /** When the time for this command is up. */
@@ -138,7 +152,7 @@ function shorten(
   ];
   const photo = results.findLast((result) => result.photo)?.photo;
   const history = turn.history!;
-  history.splice(0, history.length, chat.user(`[${summary.filter(Boolean).join('\n')}]\n${turn.command}`, photo));
+  history.splice(0, history.length, chat.user(`${timeNote()}\n[${summary.filter(Boolean).join('\n')}]\n${turn.command}`, photo));
   turn.start = 0;
 }
 
@@ -172,6 +186,11 @@ export class RobotBrain implements Brain {
   private facts: readonly string[] | null = null;
   /** Counts `forget`, so that a turn from before it is not remembered. */
   private forgotten = 0;
+  /** The last command of this conversation and its reply, which stay when the history is dropped. */
+  private lastExchange: LastExchange | null = null;
+  /** A line that was said outside a conversation, until a conversation has been told. */
+  private said: { line: string; about: Remark; at: number } | null = null;
+  private saying: AbortController | null = null;
 
   constructor(private deps: BrainDeps) {}
 
@@ -200,6 +219,39 @@ export class RobotBrain implements Brain {
     this.history = [];
     this.notes = [];
     this.turn = null;
+    this.said = null;
+    this.lastExchange = null;
+  }
+
+  say(line: string, cancel: AbortSignal, about: Remark = 'noise'): boolean {
+    const { config } = this;
+    if (!config || cancel.aborted || this.state !== 'idle' || this.turn?.running || this.listening) return false;
+    const saying = (this.saying = new AbortController());
+    const { signal } = saying;
+    const stop = () => saying.abort();
+    cancel.addEventListener('abort', stop);
+    const start = () => {
+      this.said = { line, about, at: Date.now() };
+      this.deps.events.onRemark(line, about);
+      this.setState('speaking');
+    };
+    this.voice(config, signal)
+      .then(async (voice) => {
+        const speech = speaker(voice, signal, start, this.speechFailed);
+        speech.add(line);
+        await speech.done();
+      })
+      .catch((error) => {
+        if (!signal.aborted) this.report(error);
+      })
+      .finally(() => {
+        cancel.removeEventListener('abort', stop);
+        // A wake, a tap or a command has set the state itself.
+        if (this.saying !== saying) return;
+        this.saying = null;
+        this.setState('idle');
+      });
+    return true;
   }
 
   sendText(text: string): void {
@@ -230,9 +282,15 @@ export class RobotBrain implements Brain {
     this.unreported = false;
     this.listening?.abort();
     this.listening = null;
+    this.stopSaying();
     this.turn?.abort.abort();
     this.stopBody();
     this.setState('idle');
+  }
+
+  private stopSaying(): void {
+    this.saying?.abort();
+    this.saying = null;
   }
 
   private stopBody(): void {
@@ -294,7 +352,10 @@ export class RobotBrain implements Brain {
       await earlier.done;
       if (signal.aborted) return;
       if (earlier.history === this.history) this.history.length = Math.min(this.history.length, earlier.start);
-      if (earlier.history) this.notes = [...earlier.notes, ...earlier.actions];
+      if (earlier.history) {
+        this.lastExchange = earlier.before;
+        this.notes = [...earlier.notes, ...earlier.actions];
+      }
       if (earlier.exchange) void this.deps.memory?.drop(earlier.exchange);
     }
     this.deps.events.onTranscript(command);
@@ -325,6 +386,7 @@ export class RobotBrain implements Brain {
   }
 
   private start(command: string, captureId: number | null, wait: WaitBudget): void {
+    this.stopSaying();
     const previous = this.turn;
     if (previous?.running) {
       previous.abort.abort();
@@ -333,6 +395,7 @@ export class RobotBrain implements Brain {
     const turn: Turn = {
       captureId,
       command,
+      time: timeNote(),
       abort: new AbortController(),
       done: Promise.resolve(),
       running: true,
@@ -342,6 +405,8 @@ export class RobotBrain implements Brain {
       actions: [],
       sentPhoto: false,
       wait,
+      trimmed: false,
+      before: null,
       ended: false,
       until: Date.now() + MAX_TASK_MS,
       reply: '',
@@ -388,6 +453,7 @@ export class RobotBrain implements Brain {
     await memory?.load();
     turn.notes = this.notes;
     this.notes = [];
+    turn.before = this.lastExchange;
 
     let recapping = true;
     for (;;) {
@@ -409,6 +475,7 @@ export class RobotBrain implements Brain {
         historySize(chat.sent(this.history)) > MAX_HISTORY_CHARS[server.provider.schema === 'anthropic' ? 'anthropic' : 'openai']
       ) {
         this.history = [];
+        this.lastExchange = null;
         this.conversationKey = key;
       }
 
@@ -424,14 +491,22 @@ export class RobotBrain implements Brain {
       const note = done.length
         ? `[You already did this: ${done.join('; ')}. Do not repeat movements or changes unless asked.]\n`
         : '';
-      history.push(chat.user(earlier + note + turn.command));
+      const { said } = this;
+      const remark =
+        said && Date.now() - said.at < IDLE_RESET_MS
+          ? `[Before this ${CAUSES[said.about]} and said "${said.line}" on your own.]\n`
+          : '';
+      history.push(chat.user(`${turn.time}\n${earlier}${remark}${note}${turn.command}`));
 
       try {
         await this.converse(turn, config, llm, server, chat, system, tools);
+        this.lastExchange = { time: turn.time, command: turn.command, reply: turn.reply };
+        if (this.said === said) this.said = null;
         return;
       } catch (error) {
         if (signal.aborted) {
           if (history[history.length - 1]?.role !== 'assistant') history.push(chat.assistant(INTERRUPTED));
+          if (turn.reply) this.lastExchange = { time: turn.time, command: turn.command, reply: turn.reply };
           return;
         }
         history.length = turn.start;
@@ -458,7 +533,8 @@ export class RobotBrain implements Brain {
         }
         if (!turn.start || !tooMuch(error)) throw error;
         // Thinking blocks belong to their conversation, so the whole command is repeated in a new one.
-        this.history = [];
+        this.history = this.trimmed(turn, chat);
+        this.facts = null;
         this.notes = [];
         this.setState('thinking');
       } finally {
@@ -484,15 +560,7 @@ export class RobotBrain implements Brain {
     const forward = () => silence.abort();
     signal.addEventListener('abort', forward);
     const voice = await this.voice(config, silence.signal);
-    const speech = speaker(
-      voice,
-      silence.signal,
-      () => this.setState('speaking'),
-      (error, fallback) => {
-        const reason = error instanceof BrainError ? error.message : 'Playback failed.';
-        events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
-      },
-    );
+    const speech = speaker(voice, silence.signal, () => this.setState('speaking'), this.speechFailed);
     const context = {
       deps: this.deps,
       toolbox: tools,
@@ -508,15 +576,19 @@ export class RobotBrain implements Brain {
         try {
           const send = () =>
             chat.send({ fetch: this.deps.fetch, server, llm, system, tools: tools.specs, history, signal, onText });
-          return await waitingForLimit(send, turn.wait, signal);
+          const trimmable = turn.start && !turn.trimmed && server.provider.schema === 'openai';
+          return await waitingForLimit(send, turn.wait, signal, (error, ms) =>
+            Boolean(trimmable && ms > TRIM_INSTEAD_MS && overTokensPerMinute(error)),
+          );
         } catch (error) {
           if (!(error instanceof BrainError && error.status) || cannotSee(turn, error) || rejectsTools(error)) {
             throw error;
           }
           if (turn.start && server.provider.schema === 'openai' && (tooMuch(error) || overTokensPerMinute(error))) {
             // The messages of this turn stay, so what was already done is not done again.
-            history.splice(0, turn.start);
-            turn.start = 0;
+            const kept = this.trimmed(turn, chat);
+            history.splice(0, turn.start, ...kept);
+            turn.start = kept.length;
             // A fact saved in the dropped messages has to come from the next system prompt.
             this.facts = null;
             continue;
@@ -570,9 +642,9 @@ export class RobotBrain implements Brain {
     try {
       for (let round = 0; ; round++) {
         if (reply) reply += ' ';
-        // Each step has its own time to wait for rate limits. The second one does not while there are
-        // older messages, because dropping those is faster than waiting again.
-        if (round > 1 || (round && !turn.start)) turn.wait = waitBudget();
+        // Each step has its own time to wait for rate limits. The second one does not while the older
+        // messages can still be trimmed, because that is faster than waiting again.
+        if (round > 1 || (round && (!turn.start || turn.trimmed))) turn.wait = waitBudget();
         const answer = await request();
         if (signal.aborted) throw abortError();
         if (answer.stop !== 'refusal' && answer.calls.some(({ name }) => name === END_CONVERSATION.name)) {
@@ -641,6 +713,22 @@ export class RobotBrain implements Brain {
       await abortable(speech.done(), signal);
       signal.removeEventListener('abort', forward);
     }
+  }
+
+  private speechFailed = (error: unknown, fallback: boolean): void => {
+    const reason = error instanceof BrainError ? error.message : 'Playback failed.';
+    this.deps.events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
+  };
+
+  /**
+   * What is left of the older history when a limit makes it too long: the latest exchange as text,
+   * and nothing if that was still too much.
+   */
+  private trimmed(turn: Turn, chat: ChatSchema): Message[] {
+    const last = this.lastExchange;
+    if (turn.trimmed || !last) return [];
+    turn.trimmed = true;
+    return [chat.user(`${last.time}\n${last.command}`), chat.assistant(last.reply.trim() || 'Done.')];
   }
 
   /** A speech server that cannot be set up is reported, and the device voice is used. */

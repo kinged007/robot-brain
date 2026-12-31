@@ -54,6 +54,7 @@
     }
   },
   "jest": {
-    "preset": "jest-expo"
+    "preset": "jest-expo",
+    "globalSetup": "./jest.timezone.js"
   }
 }

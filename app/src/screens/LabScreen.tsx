@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { Linking, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { listener, Snapshot } from '../listener/listener';
@@ -52,6 +53,8 @@ export function LabScreen({
           />
         )}
 
+        <SoundLevels />
+
         <Row>
           <Button label="I said it and it missed" onPress={() => listener.count('missed')} />
           <Button label="False wake" onPress={() => listener.count('falseWakes')} />
@@ -64,6 +67,28 @@ export function LabScreen({
         <WakeSettings settings={settings} />
       </ScrollView>
     </Screen>
+  );
+}
+
+const dB = (value: number | null) => (value === null ? '-' : `${Math.round(value)} dB`);
+
+function SoundLevels() {
+  const { level, usual, noise } = useSyncExternalStore(
+    listener.levels.subscribe,
+    listener.levels.get,
+  );
+  return (
+    <>
+      <Text style={styles.detail}>
+        Sound level {dB(level)}, usual {dB(usual)}
+      </Text>
+      <Text style={styles.detail}>
+        Last noise:{' '}
+        {noise
+          ? `${noise.loud ? 'loud' : 'noticeable'}, ${dB(noise.level)}, ${dB(noise.rise)} above usual, at ${noise.time.toLocaleTimeString()}`
+          : 'none'}
+      </Text>
+    </>
   );
 }
 

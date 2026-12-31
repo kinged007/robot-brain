@@ -119,13 +119,45 @@ in any words, to stop or be quiet makes the model call `end_conversation`, which
 A model that rejects tools is used without them, so it can neither move, look nor end the
 conversation by itself.
 
-In Bot mode the eyes use the whole screen. While a capture is open they are wide, in a listening color
-and inside a glowing border. When nothing happens they look around, after 40 seconds they start to
-play by themselves, and after the time set in **Fall asleep after** they sleep and the screen dims.
-The eye color is a setting. The poses and the behaviour are plain TypeScript in `src/ui/eyes`.
+In Bot mode the eyes stay in the middle of the screen. They look ahead and blink, and now and then
+glance to a side or show a quiet expression of their own, such as a yawn. While a capture is open
+they are wide, in a listening color and inside a glowing border. A sudden noise makes them glance,
+and a loud one startles them and wakes them. When they have been alone for a while they play short
+shows that use the whole screen, about a tenth of the time, and after the time set in **Fall asleep
+after** they sleep and the screen dims. To spare the screen, colors are drawn softer than they are
+named, the whole face drifts very slowly, and idle eyes fade after a minute. The eye color is a
+setting. The poses and the behaviour are plain TypeScript in `src/ui/eyes`.
 
 In Bot mode, tap to stop the current action and hold to leave. A tap on a sleeping robot only wakes it. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.
+
+## Date and time
+
+Each message to the language model starts with the phone's local date, time and time zone. Chat, the captions and the saved exchanges leave it out.
+
+## Sounds around the robot
+
+`src/core/surroundings.ts` uses the sound level and the voice detector's result to notice sudden noises and people talking. It runs on the phone, keeps only levels in memory, and never starts a recording, a photo or a request to the language model or speech to text.
+
+- "React to sounds" under Bot mode in Settings: Off, Face only, or Face and voice (the default).
+- A noise is a rise of 12 dB above the usual level of the room, and a loud one 22 dB and at least -30 dBFS. At most one in 20 seconds.
+- With Face and voice, a loud noise after 10 quiet minutes can make the robot say a short fixed line in Bot mode, with the configured voice. A server voice sends that line to its provider.
+- The Lab screen shows the present level, the usual level and the last noise. Use them to check the limits on your phone.
+
+## Tools
+
+**Settings > Tools** switches the ready-made tools. They are on by default.
+
+- **Weather:** Open-Meteo, without a key, free for non-commercial use under CC BY 4.0. Settings shows
+  the attribution. The home place is chosen by name; the app does not ask for the location.
+- **Timers and reminders:** saved in `timers.json` in the app's document folder. They ring only while
+  the app is open, at any hour. A missed one is announced at the next start. A tap or the wake word
+  stops the ringing.
+- **Look things up:** the introduction of a Wikipedia article in the language of the question.
+- **Dice and coin:** random numbers and picks, made on the phone.
+
+The definitions of the tools are sent with every request, about 250 tokens for these four. Your own
+HTTP tools are under **Advanced**.
 
 ## Development
 
