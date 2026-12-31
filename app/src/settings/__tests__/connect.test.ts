@@ -173,6 +173,7 @@ test.each([
   ['Anthropic', fake('sk', 'ant')],
   ['Google Gemini', `AIza${'a'.repeat(35)}`],
   ['Google Gemini', `AQ.${'a'.repeat(40)}`],
+  ['ElevenLabs', `sk_${'0a'.repeat(24)}`],
 ])('%s accepts its key format only', (label, key) => {
   const formats = PRESETS.flatMap((p) => (p.guide?.kind === 'key' ? [[p.label, p.guide.keyFormat] as const] : []));
   expect(formats.filter(([, format]) => format.test(key)).map(([name]) => name)).toEqual([label]);
@@ -233,5 +234,12 @@ test('saves nothing when the exchange fails', async () => {
   mock.callback = (state) => `code=abc&state=${state}`;
   mockFetch.mockResolvedValue(answer({}, false));
   await expect(signInToOpenRouter(openRouter, signal())).rejects.toThrow('did not give a key');
+  expect(mock.saved).toEqual([]);
+});
+
+test('an ElevenLabs key that fails the test is not saved', async () => {
+  mock.testFails = true;
+  mock.clipboard = `sk_${'0a'.repeat(24)}`;
+  await expect(connectPasted(preset('ElevenLabs'), signal())).rejects.toThrow('refused');
   expect(mock.saved).toEqual([]);
 });

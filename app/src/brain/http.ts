@@ -118,6 +118,7 @@ export function authHeaders({ provider, apiKey }: Server): Record<string, string
   if (provider.schema === 'anthropic') {
     return { 'anthropic-version': '2026-10-21', ...(apiKey ? { 'x-api-key': apiKey } : {}) };
   }
+  if (provider.schema === 'elevenlabs') return apiKey ? { 'xi-api-key': apiKey } : {};
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
 
@@ -130,7 +131,9 @@ function serverMessage(body: string, server: Server): string {
   let message = body;
   try {
     const json = JSON.parse(body);
-    message = json.error?.message ?? (typeof json.error === 'string' ? json.error : (json.message ?? body));
+    // `detail` is an object, or a list for a validation error.
+    const detail = server.provider.schema === 'elevenlabs' ? (json.detail?.[0] ?? json.detail) : undefined;
+    message = detail?.message ?? detail?.msg ?? json.error?.message ?? (typeof json.error === 'string' ? json.error : (json.message ?? body));
   } catch {}
   return redact(String(message), [server.apiKey]).replace(/\s+/g, ' ').trim();
 }
@@ -140,12 +143,34 @@ export function serverDetail(body: string, server: Server): string {
   return serverMessage(body, server).slice(0, 160);
 }
 
+/** The causes that the status code alone does not tell apart. */
+function elevenLabsProblem({ provider, apiKey }: Server, status: number, body: string): string | undefined {
+  let code = '';
+  try {
+    const { detail } = JSON.parse(body);
+    code = `${detail.code} ${detail.status}`;
+  } catch {}
+  const has = (name: string) => code.split(' ').includes(name);
+  const { name } = provider;
+  if (has('paid_plan_required') || has('subscription_required')) return `${name} does not allow this voice on your plan. Choose another voice in settings.`;
+  if (has('missing_permissions') || has('insufficient_permissions')) {
+    return `The ${name} key lacks a permission. Allow Text to Speech, Voices and Models for the key.`;
+  }
+  if (has('quota_exceeded') || has('insufficient_credits')) return `${name} has no credits left.`;
+  if (has('voice_not_found')) return `${name} does not have this voice. Choose another voice in settings.`;
+  if (has('invalid_api_key')) return `${name} refused the API key. Check the key in settings.`;
+  // The model list answers 404 when no key is sent.
+  if (status === 404 && !apiKey) return `${name} needs an API key.`;
+}
+
 export function statusError(server: Server, status: number, body: string, retryAfter: string | null): BrainError {
   const { name } = server.provider;
   const detail = serverMessage(body, server);
   const retryMs = status === 429 ? retryAfterMs(retryAfter, detail) : undefined;
   let message: string;
-  if (status === 401 || status === 403) message = `${name} refused the API key. Check the key in settings.`;
+  const known = server.provider.schema === 'elevenlabs' ? elevenLabsProblem(server, status, body) : undefined;
+  if (known) message = known;
+  else if (status === 401 || status === 403) message = `${name} refused the API key. Check the key in settings.`;
   else if (status === 404) {
     message = server.model
       ? `${name} does not have the model "${server.model}", or its address is wrong. Check both in settings.`

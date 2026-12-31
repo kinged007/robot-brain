@@ -3,6 +3,8 @@ import { fetchModels, ModelPurpose } from './models';
 import type { Brain, BrainDeps, Provider } from './types';
 
 export type * from './types';
+export { ELEVENLABS_MODEL, elevenLabsModels, elevenLabsVoices } from './elevenlabs';
+export type { Choice } from './elevenlabs';
 export type { ModelPurpose } from './models';
 
 export function createBrain(deps: BrainDeps): Brain {

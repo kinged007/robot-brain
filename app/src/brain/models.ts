@@ -1,3 +1,4 @@
+import { elevenLabsModels, elevenLabsVoices } from './elevenlabs';
 import { abortable, authHeaders, BrainError, endpoint, exchange } from './http';
 import type { Provider } from './types';
 
@@ -18,6 +19,11 @@ export async function fetchModels(
   purpose: ModelPurpose,
 ): Promise<string[]> {
   const server = { provider, apiKey };
+  if (provider.schema === 'elevenlabs') {
+    // Also the connection test, so a key without access to the voices is reported at once.
+    await elevenLabsVoices(fetcher, server, signal);
+    return (await elevenLabsModels(fetcher, server, signal)).map((model) => model.value);
+  }
   const openRouter = /\/\/openrouter\.ai\//.test(provider.baseUrl);
   // OpenRouter's model list is public, so the key is checked on its own.
   if (openRouter && apiKey) {

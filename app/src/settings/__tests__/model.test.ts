@@ -1,6 +1,7 @@
 import {
   AppSettings,
   DEFAULT_SETTINGS,
+  fitToSchema,
   nextMaxTokens,
   parseHeaders,
   parseSettings,
@@ -106,4 +107,30 @@ test('reads header lines', () => {
     'X-Id': '1',
   });
   expect(parseHeaders('no colon')).toBeNull();
+});
+
+const eleven = { id: 'e1', name: 'ElevenLabs', schema: 'elevenlabs', baseUrl: 'https://api.elevenlabs.io' } as const;
+
+test('ElevenLabs is loaded for text to speech and for nothing else', () => {
+  const choice = { providerId: 'e1', model: 'm' };
+  const brain: AppSettings['brain'] = {
+    ...settings.brain,
+    providers: [eleven],
+    llm: { ...choice, maxTokens: 100 },
+    stt: choice,
+    tts: { kind: 'server', ...choice, voice: 'v' },
+  };
+  const loaded = parseSettings({ brain }).brain;
+  expect(loaded.providers).toEqual([eleven]);
+  expect(loaded.llm).toBeNull();
+  expect(loaded.stt).toBeNull();
+  expect(loaded.tts).toEqual(brain.tts);
+});
+
+test('a change from or to the ElevenLabs schema clears what used the provider', () => {
+  const to = fitToSchema(settings.brain, { ...provider, schema: 'elevenlabs' });
+  expect(to).toEqual({ ...settings.brain, llm: null, stt: null, tts: { kind: 'device' } });
+  const from = { ...settings.brain, providers: [{ ...provider, schema: 'elevenlabs' as const }] };
+  expect(fitToSchema(from, provider)).toEqual({ ...from, llm: null, stt: null, tts: { kind: 'device' } });
+  expect(fitToSchema(settings.brain, { ...provider, schema: 'anthropic' })).toBe(settings.brain);
 });

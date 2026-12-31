@@ -52,12 +52,18 @@ export function synthesize(
   signal: AbortSignal,
 ): Promise<Audio> {
   const headers = { 'content-type': 'application/json', ...authHeaders(server) };
-  const body = JSON.stringify({ model: server.model, voice, input, response_format: 'wav' });
-  const url = endpoint(server.provider, '/audio/speech');
+  const elevenLabs = server.provider.schema === 'elevenlabs';
+  const body = JSON.stringify(
+    elevenLabs ? { text: input, model_id: server.model } : { model: server.model, voice, input, response_format: 'wav' },
+  );
+  const path = elevenLabs
+    ? `/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`
+    : '/audio/speech';
+  const url = endpoint(server.provider, path);
   const init = { method: 'POST', headers, body };
   return exchange(fetcher, server, url, init, signal, AUDIO_TIMEOUT_MS, async (x) => {
     const bytes = new Uint8Array(await abortable(x.response.arrayBuffer(), x.signal));
     const type = x.response.headers.get('content-type')?.split(';')[0];
-    return { bytes, mediaType: type?.startsWith('audio/') ? type : 'audio/wav' };
+    return { bytes, mediaType: type?.startsWith('audio/') ? type : elevenLabs ? 'audio/mpeg' : 'audio/wav' };
   });
 }

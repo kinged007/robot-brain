@@ -77,7 +77,7 @@ function parseProvider(raw: Json): Provider | null {
   const name = text(raw.name);
   const baseUrl = text(raw.baseUrl);
   if (!providerId || !name || !baseUrl || !isHttpUrl(baseUrl)) return null;
-  if (schema !== 'openai' && schema !== 'anthropic') return null;
+  if (schema !== 'openai' && schema !== 'anthropic' && schema !== 'elevenlabs') return null;
   return { id: providerId, name, schema, baseUrl };
 }
 
@@ -107,7 +107,9 @@ export function parseSettings(value: unknown): AppSettings {
 
   const rawLlm = object(brain.llm);
   let llm: LlmConfig | null = null;
-  const llmProvider = providers.find((p) => p.id === rawLlm.providerId);
+  // ElevenLabs is for text to speech only.
+  const chatProviders = providers.filter((p) => p.schema !== 'elevenlabs');
+  const llmProvider = chatProviders.find((p) => p.id === rawLlm.providerId);
   const llmModel = text(rawLlm.model);
   if (llmProvider && llmModel) {
     const { maxTokens } = rawLlm;
@@ -125,7 +127,7 @@ export function parseSettings(value: unknown): AppSettings {
 
   const rawStt = object(brain.stt);
   let stt: SttConfig | null = null;
-  const sttProvider = known(rawStt.providerId);
+  const sttProvider = chatProviders.find((p) => p.id === rawStt.providerId)?.id;
   const sttModel = text(rawStt.model);
   if (sttProvider && sttModel) {
     const language = text(rawStt.language);
@@ -185,6 +187,13 @@ export function providerUses(brain: BrainConfig, providerId: string): string[] {
     brain.stt?.providerId === providerId && 'speech to text',
     brain.tts.kind === 'server' && brain.tts.providerId === providerId && 'text to speech',
   ].filter((use): use is string => Boolean(use));
+}
+
+/** Clears the choices of a saved provider that changes from or to the ElevenLabs schema. */
+export function fitToSchema(brain: BrainConfig, { id, schema }: Provider): BrainConfig {
+  const before = brain.providers.find((p) => p.id === id)?.schema;
+  if (!before || before === schema || (before !== 'elevenlabs' && schema !== 'elevenlabs')) return brain;
+  return { ...removeProvider(brain, id), providers: brain.providers };
 }
 
 export function removeProvider(brain: BrainConfig, providerId: string): BrainConfig {
