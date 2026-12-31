@@ -70,7 +70,7 @@ export async function connectPasted(preset: Preset, signal: AbortSignal): Promis
 }
 
 const base64Url = (base64: string) => base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-const randomText = (bytes: number) => base64Url(btoa(String.fromCharCode(...Crypto.getRandomBytes(bytes))));
+export const randomText = (bytes: number) => base64Url(btoa(String.fromCharCode(...Crypto.getRandomBytes(bytes))));
 
 export async function codeChallenge(verifier: string): Promise<string> {
   const options = { encoding: Crypto.CryptoEncoding.BASE64 };

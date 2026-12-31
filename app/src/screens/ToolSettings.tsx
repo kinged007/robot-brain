@@ -82,7 +82,13 @@ function HomePlace({ name }: { name?: string }) {
   );
 }
 
-export function ToolSettings({ onHttpTool }: { onHttpTool: (id?: string) => void }) {
+export function ToolSettings({
+  onHttpTool,
+  onHomeAssistant,
+}: {
+  onHttpTool: (id?: string) => void;
+  onHomeAssistant: () => void;
+}) {
   const { home, enabledTools, httpTools } = useSettings().brain;
   const [advanced, setAdvanced] = useState(false);
 
@@ -106,6 +112,13 @@ export function ToolSettings({ onHttpTool }: { onHttpTool: (id?: string) => void
           )}
         </Toggled>
       ))}
+
+      <Toggled
+        text={['Home Assistant', 'Controls the smart devices at home that you connected to Home Assistant.']}
+        value={home.homeAssistant}
+        onChange={(on) => (on && !home.homeAssistantUrl ? onHomeAssistant() : changeHome({ homeAssistant: on }))}>
+        <Button label={home.homeAssistantUrl ? 'Connection' : 'Set up Home Assistant'} onPress={onHomeAssistant} />
+      </Toggled>
 
       <Text style={styles.heading}>Its body</Text>
       {BUILT_IN_TOOLS.map((tool) => (

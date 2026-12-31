@@ -10,6 +10,7 @@ import {
 } from '../settings/model';
 import { updateBrain, updateDevice, useSettings } from '../settings/store';
 import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
+import { HomeAssistantPage } from './HomeAssistantPage';
 import { MemoryScreen } from './MemoryScreen';
 import { ModelChoices } from './ModelChoices';
 import { ProviderForm } from './ProviderForm';
@@ -19,7 +20,7 @@ import { WakeSettings } from './WakeSettings';
 
 const BRIGHTNESS = [0.05, 0.2, 0.5, 1];
 
-type Editing = { kind: 'provider'; provider?: Provider } | { kind: 'tool'; tool?: HttpTool } | { kind: 'memory' } | null;
+type Editing = { kind: 'provider'; provider?: Provider } | { kind: 'tool'; tool?: HttpTool } | { kind: 'memory' } | { kind: 'homeAssistant' } | null;
 
 export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () => void }) {
   const { brain, device, loaded } = useSettings();
@@ -34,6 +35,15 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
       <Page key="memory" title="Memory">
         <Button label="Back" onPress={close} />
         <MemoryScreen />
+      </Page>
+    );
+  }
+
+  if (editing?.kind === 'homeAssistant') {
+    return (
+      <Page key="home" title="Home Assistant">
+        <Button label="Back" onPress={close} />
+        <HomeAssistantPage />
       </Page>
     );
   }
@@ -86,6 +96,7 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
       />
 
       <ToolSettings
+        onHomeAssistant={() => setEditing({ kind: 'homeAssistant' })}
         onHttpTool={(id) => setEditing({ kind: 'tool', tool: brain.httpTools.find((t) => t.id === id) })}
       />
 

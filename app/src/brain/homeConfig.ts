@@ -11,6 +11,9 @@ export type Place = { name: string; latitude: number; longitude: number; country
 export type HomeConfig = Record<HomeTool, boolean> & {
   place: Place | null;
   units: (typeof UNITS)[number];
+  /** Used only while `homeAssistantUrl` is set. The sign-in is in secure storage. */
+  homeAssistant: boolean;
+  homeAssistantUrl: string | null;
 };
 
 export const DEFAULT_HOME: HomeConfig = {
@@ -20,4 +23,6 @@ export const DEFAULT_HOME: HomeConfig = {
   dice: true,
   place: null,
   units: 'auto',
+  homeAssistant: false,
+  homeAssistantUrl: null,
 };

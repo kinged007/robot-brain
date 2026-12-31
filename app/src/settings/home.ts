@@ -1,4 +1,5 @@
 import { DEFAULT_HOME, HOME_TOOLS, HomeConfig, Place, UNITS } from '../brain/homeConfig';
+import { isHttpUrl } from './url';
 
 function parsePlace(value: unknown): Place | null {
   const { name, latitude, longitude, country } = (value ?? {}) as Partial<Place>;
@@ -16,5 +17,8 @@ export function parseHome(value: unknown): HomeConfig {
   }
   home.place = parsePlace(raw.place);
   home.units = UNITS.find((u) => u === raw.units) ?? DEFAULT_HOME.units;
+  const url = raw.homeAssistantUrl;
+  home.homeAssistantUrl = typeof url === 'string' && isHttpUrl(url) ? url : null;
+  home.homeAssistant = raw.homeAssistant === true && home.homeAssistantUrl !== null;
   return home;
 }

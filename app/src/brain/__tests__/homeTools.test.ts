@@ -210,7 +210,7 @@ test('each switch adds one short tool, and all of them stay small', () => {
 });
 
 test('an unavailable timer file is reported', async () => {
-  const context = { fetch: as(fetcher()), home: all, signal, actions: [] };
+  const context = { fetch: as(fetcher()), home: all, signal, actions: [], readOutside: false };
   await expect(runHomeTool('timer', { action: 'list' }, context)).rejects.toThrow('not available');
 });
 

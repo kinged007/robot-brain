@@ -1,5 +1,6 @@
 /** Contract between the brain (plain TypeScript), the device layer and the settings screens. */
 
+import type { HomeAssistant } from './homeAssistant';
 import type { HomeConfig } from './homeConfig';
 import type { Memory } from './memory';
 import type { Timers } from './timers';
@@ -139,6 +140,7 @@ export type BrainDeps = {
   audioOut: AudioOut;
   events: BrainEvents;
   timers?: Timers;
+  homeAssistant?: HomeAssistant;
   /** Absent: nothing is remembered. */
   memory?: Memory;
 };

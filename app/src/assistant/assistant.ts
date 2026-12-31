@@ -14,6 +14,7 @@ import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
 import { gateAudioOut } from './gatedAudioOut';
+import { homeAssistant } from './homeAssistant';
 import { memory } from './memory';
 import { timers } from './timers';
 import { INITIAL_VIEW, reduce, ViewEvent } from './view';
@@ -58,6 +59,7 @@ function create(): Brain {
     camera,
     memory,
     timers,
+    homeAssistant,
     body,
     audioOut,
     events: {

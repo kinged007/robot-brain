@@ -16,7 +16,7 @@ import { Exchange, recap } from './memory';
 import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { expressionTags, sentenceSplitter, speaker, Voice } from './speech';
-import { END_CONVERSATION, isMemoryTool, runTool, Toolbox, toolbox } from './tools';
+import { bringsOutsideText, END_CONVERSATION, isMemoryTool, runTool, Toolbox, toolbox } from './tools';
 import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, Remark, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
@@ -567,6 +567,7 @@ export class RobotBrain implements Brain {
       signal,
       setState: (state: BrainState) => this.setState(state),
       actions: turn.actions,
+      readOutside: false,
     };
     const newFacts = () => this.deps.memory?.get().facts.filter((fact) => this.facts && !this.facts.includes(fact)) ?? [];
     let smaller = false;
@@ -699,6 +700,8 @@ export class RobotBrain implements Brain {
           results.push(await runTool(call, context));
         }
         history.push(...chat.results(results));
+        // Calls of one reply were chosen before any of their results were read.
+        context.readOutside ||= bringsOutsideText(answer.calls, tools);
         latest = { calls: answer.calls, results };
         turn.sentPhoto ||= results.some((r) => r.photo);
         if (signal.aborted) throw abortError();

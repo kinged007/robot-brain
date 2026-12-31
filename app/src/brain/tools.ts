@@ -1,6 +1,6 @@
 import type { ToolCall, ToolResult, ToolSpec } from './chat';
 import type { HomeConfig } from './homeConfig';
-import { homeSpecs, isHomeTool, runHomeTool } from './homeTools';
+import { homeSpecs, isHomeTool, readsOutside, runHomeTool } from './homeTools';
 import { abortable, abortError, deadline, redact } from './http';
 import type { BrainConfig, BrainDeps, BrainState, HttpTool } from './types';
 
@@ -85,7 +85,13 @@ export type ToolContext = {
   setState(state: BrainState): void;
   /** Movements and requests that have had an effect, for the model to be told if the turn is dropped. */
   actions: string[];
+  /** The model has read text from outside in this command, which blocks home commands. */
+  readOutside: boolean;
 };
+
+/** Whether the results of these calls carry text from outside. */
+export const bringsOutsideText = (calls: ToolCall[], { http }: Toolbox) =>
+  calls.some(({ name }) => name === 'look' || readsOutside(name) || http.has(name));
 
 export async function runTool(call: ToolCall, context: ToolContext): Promise<ToolResult> {
   const { id } = call;
@@ -104,7 +110,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<Too
 
 async function run(
   { name, input }: ToolCall,
-  { deps, toolbox, signal, setState, actions }: ToolContext,
+  { deps, toolbox, signal, setState, actions, readOutside }: ToolContext,
 ): Promise<Omit<ToolResult, 'id'>> {
   if (!toolbox.specs.some((spec) => spec.name === name)) throw new Error(`There is no tool called ${name}.`);
   if (!input) throw new Error('The arguments were not a JSON object.');
@@ -112,7 +118,8 @@ async function run(
   const http = toolbox.http.get(name);
   if (http) return callHttp(deps.fetch, http, toolbox, name, input, signal, actions);
   if (isHomeTool(name)) {
-    const context = { fetch: deps.fetch, timers: deps.timers, home: toolbox.home!, signal, actions };
+    const { fetch, timers, homeAssistant } = deps;
+    const context = { fetch, timers, homeAssistant, home: toolbox.home!, signal, actions, readOutside };
     return { content: await runHomeTool(name, input, context) };
   }
 
