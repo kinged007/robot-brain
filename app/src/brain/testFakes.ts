@@ -156,6 +156,7 @@ export function setup(start: BrainConfig = config(), memory?: Memory) {
     events: {
       onState: (state) => states.push(state),
       onExpression: (e) => log.push(`face ${e}`),
+      onRemark: (line) => log.push(`remark ${line}`),
       onTranscript: (t) => log.push(`heard ${t}`),
       onReply: jest.fn(),
       onDiscard: (t) => log.push(`discard ${t}`),

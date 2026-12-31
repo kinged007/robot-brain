@@ -229,6 +229,7 @@ export class RobotBrain implements Brain {
     cancel.addEventListener('abort', stop);
     const start = () => {
       this.said = { line, at: Date.now() };
+      this.deps.events.onRemark(line);
       this.setState('speaking');
     };
     this.voice(config, signal)

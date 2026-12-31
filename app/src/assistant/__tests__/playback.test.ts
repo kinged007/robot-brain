@@ -501,3 +501,40 @@ test('a follow-up is sent without the wake phrase as its prompt', async () => {
   expect(mockWorld.uploads[0]).toContain('name="prompt"');
   expect(mockWorld.uploads.at(-1)).not.toContain('name="prompt"');
 });
+
+test('a remark shows its own face and caption, and leaves Chat as it was', async () => {
+  mockWorld.realBrain = true;
+  // Makes the one chance in three certain.
+  jest.spyOn(Math, 'random').mockReturnValue(0);
+  jest.setSystemTime(new Date(2026, 5, 1, 12));
+  jest.resetModules();
+  const stores = jest.requireActual('../../ui/createStore') as typeof import('../../ui/createStore');
+  let view!: () => import('../view').View;
+  jest.doMock('../../ui/createStore', () => ({
+    createStore: (initial: object) => {
+      const store = stores.createStore(initial);
+      if ('messages' in initial) view = store.get as typeof view;
+      return store;
+    },
+  }));
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { assistant } = require('../assistant') as typeof import('../assistant');
+  assistant.configure(config(), 'hey robot', 0);
+  app = { detach: () => {} } as typeof app;
+  assistant.sendText('tell me a joke');
+  await jest.advanceTimersByTimeAsync(5000);
+  const messages = view().messages;
+  expect(view().reply).toBe('Turned left.');
+
+  assistant.remark(new AbortController().signal);
+  await jest.advanceTimersByTimeAsync(500);
+  expect(view()).toMatchObject({
+    state: 'speaking',
+    expression: 'curious',
+    transcript: '',
+    reply: 'What was that?',
+  });
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(view()).toMatchObject({ state: 'idle', transcript: '', reply: 'What was that?' });
+  expect(view().messages).toBe(messages);
+});

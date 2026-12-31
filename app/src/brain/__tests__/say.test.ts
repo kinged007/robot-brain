@@ -10,7 +10,7 @@ async function say(brain: ReturnType<typeof setup>['brain'], cancel = signal()) 
 test('says the line with the configured voice, without a request and without a turn end', async () => {
   const { brain, requests, log, states, ends } = setup();
   await say(brain);
-  expect(log).toEqual(['speak What was that?']);
+  expect(log).toEqual(['remark What was that?', 'speak What was that?']);
   expect(states).toEqual(['speaking', 'idle']);
   expect(requests).toEqual([]);
   expect(ends).toEqual([]);

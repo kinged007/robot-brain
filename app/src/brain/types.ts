@@ -114,6 +114,8 @@ export type BrainEvents = {
   onExpression(expression: Expression): void;
   onTranscript(text: string): void;
   /** The reply so far. */
+  /** A line of the app's own is about to be heard. It is not part of the conversation. */
+  onRemark(line: string): void;
   onReply(text: string): void;
   /** The transcript did not contain the wake phrase, so the capture was dropped. */
   onDiscard(transcript: string): void;
