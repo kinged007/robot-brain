@@ -1,4 +1,5 @@
 import { createBrain } from '.';
+import type { Memory } from './memory';
 import type { Brain, BrainConfig, BrainDeps, BrainState, Provider } from './types';
 
 const encoder = new TextEncoder();
@@ -21,6 +22,7 @@ export function config(patch: Partial<BrainConfig> = {}): BrainConfig {
     enabledTools: ['move', 'turn', 'stop', 'look'],
     httpTools: [],
     discardWithoutPhrase: true,
+    memory: false,
     ...patch,
   };
 }
@@ -99,7 +101,7 @@ const brains: Brain[] = [];
 // Stops the timers of requests that a test left open.
 afterEach(() => brains.splice(0).forEach((brain) => brain.cancel()));
 
-export function setup(start: BrainConfig = config()) {
+export function setup(start: BrainConfig = config(), memory?: Memory) {
   const transcripts: (string | Handler)[] = [];
   const replies: (string | Handler)[] = [];
   const speech: Handler[] = [];
@@ -133,6 +135,7 @@ export function setup(start: BrainConfig = config()) {
   }) as unknown as typeof globalThis.fetch;
 
   const deps: BrainDeps = {
+    memory,
     fetch,
     getApiKey: async (id) => `secret-key-${id}`,
     camera: { takePhoto: jest.fn(async () => ({ base64: 'PHOTO', mediaType: 'image/jpeg' as const })) },

@@ -11,10 +11,11 @@ import {
   WaitBudget,
   waitingForLimit,
 } from './http';
+import { Exchange, recap } from './memory';
 import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { expressionTags, sentenceSplitter, speaker, Voice } from './speech';
-import { END_CONVERSATION, runTool, Toolbox, toolbox } from './tools';
+import { END_CONVERSATION, isMemoryTool, runTool, Toolbox, toolbox } from './tools';
 import type { Brain, BrainConfig, BrainDeps, BrainState, Expression, LlmConfig, Provider, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
@@ -95,6 +96,10 @@ type Turn = {
   ended: boolean;
   /** When the time for this command is up. */
   until: number;
+  /** The reply so far, as it is shown. */
+  reply: string;
+  /** How the turn is remembered. */
+  exchange: Exchange | null;
 };
 
 export function historySize(history: Message[]): number {
@@ -151,6 +156,13 @@ export class RobotBrain implements Brain {
   private noPrompt = new Set<string>();
   /** Models that reject tools. */
   private noTools = new Set<string>();
+  /**
+   * The facts as they were when the conversation started. A fact saved since then is in its history,
+   * and another system prompt would invalidate its thinking blocks.
+   */
+  private facts: readonly string[] | null = null;
+  /** Counts `forget`, so that a turn from before it is not remembered. */
+  private forgotten = 0;
 
   constructor(private deps: BrainDeps) {}
 
@@ -174,6 +186,8 @@ export class RobotBrain implements Brain {
 
   forget(): void {
     this.interrupt();
+    this.forgotten++;
+    void this.deps.memory?.clearExchanges();
     this.history = [];
     this.notes = [];
     this.turn = null;
@@ -272,6 +286,7 @@ export class RobotBrain implements Brain {
       if (signal.aborted) return;
       if (earlier.history === this.history) this.history.length = Math.min(this.history.length, earlier.start);
       if (earlier.history) this.notes = [...earlier.notes, ...earlier.actions];
+      if (earlier.exchange) void this.deps.memory?.drop(earlier.exchange);
     }
     this.deps.events.onTranscript(command);
     this.start(command, captureId, wait);
@@ -320,9 +335,12 @@ export class RobotBrain implements Brain {
       wait,
       ended: false,
       until: Date.now() + MAX_TASK_MS,
+      reply: '',
+      exchange: null,
     };
     this.turn = turn;
     this.unreported = false;
+    const { forgotten } = this;
     // The previous turn finishes writing to the history before this one reads it.
     turn.done = (previous?.done ?? Promise.resolve()).then(async () => {
       let finished = false;
@@ -333,6 +351,10 @@ export class RobotBrain implements Brain {
         if (!turn.abort.signal.aborted) this.report(error);
       } finally {
         turn.running = false;
+        if (this.config?.memory && this.deps.memory && forgotten === this.forgotten) {
+          turn.exchange = { user: turn.command, reply: turn.reply.trim() };
+          void this.deps.memory.record(turn.exchange);
+        }
         if (this.turn === turn) {
           this.setState('idle');
           if (finished && turn.captureId !== null) {
@@ -353,15 +375,25 @@ export class RobotBrain implements Brain {
     const server = await abortable(this.server(config.providers, llm.providerId, llm.model), signal);
     const chat = server.provider.schema === 'anthropic' ? anthropic : openai;
     const model = JSON.stringify([server.provider.id, server.provider.baseUrl, llm.model]);
+    const memory = config.memory ? this.deps.memory : undefined;
+    await memory?.load();
     turn.notes = this.notes;
     this.notes = [];
 
+    let recapping = true;
     for (;;) {
       const usesTools = !this.noTools.has(model);
-      const system = systemPrompt(config, this.wakePhrase, usesTools);
-      const tools: Toolbox = usesTools ? toolbox(config) : { specs: [], http: new Map() };
-      // A change to the model, prompt or tools invalidates earlier thinking blocks.
-      const key = JSON.stringify([server.provider.schema, server.provider.baseUrl, llm.model, system, tools.specs]);
+      const tools: Toolbox = usesTools ? toolbox(config, Boolean(memory)) : { specs: [], http: new Map() };
+      // A change to the model, prompt or tools invalidates earlier thinking blocks. The facts are
+      // left out, so that saving one keeps the conversation. Deleting one on the memory page does not.
+      const key = JSON.stringify([
+        server.provider.schema,
+        server.provider.baseUrl,
+        llm.model,
+        systemPrompt(config, this.wakePhrase, usesTools, memory ? [] : null),
+        tools.specs,
+        memory?.get().revision,
+      ]);
       if (
         key !== this.conversationKey ||
         Date.now() - this.lastUsed > IDLE_RESET_MS ||
@@ -372,6 +404,10 @@ export class RobotBrain implements Brain {
       }
 
       const history = this.history;
+      if (!history.length) this.facts = null;
+      this.facts ??= memory ? memory.get().facts : null;
+      const system = systemPrompt(config, this.wakePhrase, usesTools, memory ? this.facts : null);
+      const earlier = memory && recapping && !history.length ? recap(memory.get().exchanges) : '';
       turn.history = history;
       turn.start = history.length;
       turn.sentPhoto = false;
@@ -379,7 +415,7 @@ export class RobotBrain implements Brain {
       const note = done.length
         ? `[You already did this: ${done.join('; ')}. Do not repeat movements or changes unless asked.]\n`
         : '';
-      history.push(chat.user(note + turn.command));
+      history.push(chat.user(earlier + note + turn.command));
 
       try {
         await this.converse(turn, config, llm, server, chat, system, tools);
@@ -399,6 +435,12 @@ export class RobotBrain implements Brain {
               `The model "${llm.model}" cannot use tools, so the robot cannot move, look or end the conversation by itself.`,
             );
           }
+          this.setState('thinking');
+          continue;
+        }
+        // Without the earlier conversation the request is smaller.
+        if (earlier && tooMuch(error)) {
+          recapping = false;
           this.setState('thinking');
           continue;
         }
@@ -442,6 +484,13 @@ export class RobotBrain implements Brain {
         events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
       },
     );
+    const context = {
+      deps: this.deps,
+      toolbox: tools,
+      signal,
+      setState: (state: BrainState) => this.setState(state),
+      actions: turn.actions,
+    };
     let smaller = false;
     const request = async (): Promise<Reply> => {
       for (;;) {
@@ -457,6 +506,8 @@ export class RobotBrain implements Brain {
             // The messages of this turn stay, so what was already done is not done again.
             history.splice(0, turn.start);
             turn.start = 0;
+            // A fact saved in the dropped messages has to come from the next system prompt.
+            this.facts = null;
             continue;
           }
           const maxTokens = Math.max(MIN_RETRY_TOKENS, Math.floor(llm.maxTokens / 2));
@@ -477,6 +528,7 @@ export class RobotBrain implements Brain {
     const show = (text: string) => {
       // A removed tag must not leave two spaces.
       reply += !reply || /\s$/.test(reply) ? text.trimStart() : text;
+      turn.reply = reply;
       splitter.push(text);
       events.onReply(reply.trim());
     };
@@ -511,10 +563,16 @@ export class RobotBrain implements Brain {
           silence.abort();
           this.stopBody();
           turn.ended = true;
-          const results = answer.calls.map(({ id, name }) => ({
-            id,
-            content: name === END_CONVERSATION.name ? 'Done.' : 'Not run: the conversation was ended.',
-          }));
+          const results: ToolResult[] = [];
+          for (const call of answer.calls) {
+            const { id, name } = call;
+            // "Remember that, and goodbye" must still be remembered.
+            if (isMemoryTool(name)) results.push(await runTool(call, context));
+            else {
+              const content = name === END_CONVERSATION.name ? 'Done.' : 'Not run: the conversation was ended.';
+              results.push({ id, content });
+            }
+          }
           history.push(answer.message!, ...chat.results(results), chat.assistant(ENDED));
           break;
         }
@@ -550,15 +608,7 @@ export class RobotBrain implements Brain {
         history.push(answer.message!);
         const results: ToolResult[] = [];
         for (const call of answer.calls) {
-          results.push(
-            await runTool(call, {
-              deps: this.deps,
-              toolbox: tools,
-              signal,
-              setState: (state) => this.setState(state),
-              actions: turn.actions,
-            }),
-          );
+          results.push(await runTool(call, context));
         }
         history.push(...chat.results(results));
         turn.sentPhoto ||= results.some((r) => r.photo);

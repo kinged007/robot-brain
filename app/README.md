@@ -94,6 +94,10 @@ are stored only in secure storage.
 Plain http is allowed for servers on the home network. The settings screens warn when a base URL uses
 plain http to another address.
 
+**Memory** (on by default) keeps facts that the person tells the robot and the messages of Chat
+across restarts. The facts are sent to the language model provider with each conversation, and the
+last exchanges with each new one. **Settings**, **Memory** lists and deletes them.
+
 One command can take up to 40 steps and 10 minutes, so that "find the cat" can turn and look until
 it is done. The wake word, a tap or leaving Bot mode stops it.
 

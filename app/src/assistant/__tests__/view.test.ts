@@ -47,3 +47,9 @@ test('a wake clears the running state, error and captions', () => {
   );
   expect(view).toMatchObject({ state: 'idle', expression: 'neutral', error: null, transcript: '' });
 });
+
+test('saved exchanges are shown after a restart, and do not replace newer messages', () => {
+  const restore: ViewEvent = { type: 'restore', exchanges: [{ user: 'hi', reply: 'Hello.' }, { user: 'bye', reply: '' }] };
+  expect(texts(run(restore))).toEqual([['user', 'hi'], ['assistant', 'Hello.'], ['user', 'bye']]);
+  expect(texts(run({ type: 'sent', text: 'now' }, restore))).toEqual([['user', 'now']]);
+});

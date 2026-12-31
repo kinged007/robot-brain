@@ -9,6 +9,7 @@ import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
 import { gateAudioOut } from './gatedAudioOut';
+import { memory } from './memory';
 import { INITIAL_VIEW, reduce, ViewEvent } from './view';
 
 const ERROR_MS = 6000;
@@ -34,6 +35,7 @@ const audioOut = gateAudioOut(createAudioOut(), (signal) => listener.readyForPla
 let brain: Brain | null = null;
 let config: { brain: BrainConfig; wakePhrase: string } | null = null;
 let followUpSeconds = 0;
+let restored = false;
 // A follow-up capture can be noise, so the screen changes only when it turns out to have words.
 let unheard = false;
 
@@ -42,6 +44,7 @@ function create(): Brain {
     fetch: appFetch,
     getApiKey,
     camera,
+    memory,
     body,
     audioOut,
     events: {
@@ -83,6 +86,10 @@ export const assistant = {
   configure(brainConfig: BrainConfig, wakePhrase: string, followUp: number): void {
     followUpSeconds = followUp;
     config = { brain: brainConfig, wakePhrase };
+    if (brainConfig.memory && !restored) {
+      restored = true;
+      void memory.load().then(() => dispatch({ type: 'restore', exchanges: memory.get().exchanges }));
+    }
     if (brain) withBrain((b) => b.configure(brainConfig, wakePhrase));
   },
   wake(captureId: number, followUp = false): void {
@@ -109,6 +116,7 @@ export const assistant = {
   },
   forget(): void {
     listener.closeFollowUp();
+    void memory.clearExchanges();
     if (brain) withBrain((b) => b.forget());
     dispatch({ type: 'forget' });
   },

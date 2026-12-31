@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     enabledTools: BUILT_IN_TOOLS,
     httpTools: [],
     discardWithoutPhrase: true,
+    memory: true,
   },
   device: { camera: 'front', brightness: 0.2, captions: true, followUpSeconds: 10, setupDone: false },
 };
@@ -168,6 +169,7 @@ export function parseSettings(value: unknown): AppSettings {
         brain.discardWithoutPhrase,
         defaults.brain.discardWithoutPhrase,
       ),
+      memory: bool(brain.memory, defaults.brain.memory),
     },
     device: {
       camera: device.camera === 'back' ? 'back' : defaults.device.camera,

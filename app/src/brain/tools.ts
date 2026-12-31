@@ -36,16 +36,35 @@ export const END_CONVERSATION: ToolSpec = {
   parameters: object(),
 };
 
+/** Sent while memory is on, and not among the tools that can be switched off. */
+export const MEMORY_TOOLS: ToolSpec[] = [
+  {
+    name: 'remember',
+    description: 'Save a lasting fact for later conversations, in one short sentence.',
+    parameters: object({ fact: { type: 'string' } }),
+  },
+  {
+    name: 'forget',
+    description: 'Delete a saved fact that is wrong or no longer wanted.',
+    parameters: object({ fact: { type: 'string' } }),
+  },
+];
+export const isMemoryTool = (name: string) => MEMORY_TOOLS.some((tool) => tool.name === name);
+
 export type Toolbox = { specs: ToolSpec[]; http: Map<string, HttpTool> };
 
-export function toolbox({ enabledTools, httpTools }: BrainConfig): Toolbox {
-  const specs = [...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean), END_CONVERSATION];
+export function toolbox({ enabledTools, httpTools }: BrainConfig, remembers: boolean): Toolbox {
+  const specs = [
+    ...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean),
+    ...(remembers ? MEMORY_TOOLS : []),
+    END_CONVERSATION,
+  ];
   const http = new Map<string, HttpTool>();
   for (const tool of httpTools) {
     // One invalid or repeated name makes a server reject the whole request.
     const base = tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'tool';
     let name = base;
-    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || http.has(name); n++) name = `${base}_${n}`;
+    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || isMemoryTool(name) || http.has(name); n++) name = `${base}_${n}`;
     http.set(name, tool);
     specs.push({
       name,
@@ -91,6 +110,14 @@ async function run(
   if (http) return callHttp(deps.fetch, http, toolbox, name, input, signal, actions);
 
   switch (name) {
+    case 'remember':
+    case 'forget': {
+      const { fact } = input;
+      if (typeof fact !== 'string') throw new Error('fact must be text.');
+      const content = name === 'remember' ? deps.memory!.remember(fact) : deps.memory!.forget(fact);
+      actions.push(`${name} "${fact}"`);
+      return { content };
+    }
     case 'move':
     case 'turn': {
       const [key, max, unit] =

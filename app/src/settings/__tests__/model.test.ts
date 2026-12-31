@@ -31,6 +31,7 @@ const settings: AppSettings = {
     enabledTools: ['move', 'look'],
     httpTools: [tool],
     discardWithoutPhrase: false,
+    memory: false,
   },
   device: { camera: 'back', brightness: 0.5, captions: false, followUpSeconds: 20, setupDone: true },
 };

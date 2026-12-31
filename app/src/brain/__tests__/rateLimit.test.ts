@@ -1,3 +1,4 @@
+import { createMemory } from '../memory';
 import { claude, claudeReply, config, Handler, json, openaiReply, Request, setup, stream } from '../testFakes';
 
 beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] }));
@@ -180,8 +181,9 @@ function tokenBucket() {
   };
 }
 
-test('keeps up with a tokens-per-minute limit at one command per 30 s', async () => {
-  const s = setup(config({ llm: { providerId: 'o', model: 'llm', maxTokens: 1024 } }));
+test.each([false, true])('keeps up with a tokens-per-minute limit at one command per 30 s, memory %s', async (on) => {
+  const memory = createMemory({ read: async () => null, write: () => {} });
+  const s = setup(config({ memory: on, llm: { providerId: 'o', model: 'llm', maxTokens: 1024 } }), memory);
   const bucket = tokenBucket();
   for (let i = 0; i < 400; i++) s.replies.push(bucket);
   for (let i = 0; i < 60; i++) {
