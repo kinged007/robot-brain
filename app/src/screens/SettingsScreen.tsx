@@ -1,9 +1,14 @@
 import { useCallback, useState } from 'react';
-import { Text } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 import type { HttpTool, Provider } from '../brain/types';
 import type { Settings } from '../defaults';
-import { BUILT_IN_TOOLS, FOLLOW_UP_SECONDS } from '../settings/model';
+import {
+  BUILT_IN_TOOLS,
+  EYE_COLORS,
+  FOLLOW_UP_SECONDS,
+  SLEEP_AFTER_MINUTES,
+} from '../settings/model';
 import { updateBrain, updateDevice, useSettings } from '../settings/store';
 import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
 import { ModelChoices } from './ModelChoices';
@@ -126,9 +131,40 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
         value={device.captions}
         onChange={(captions) => updateDevice({ captions })}
       />
+      <Text style={styles.detail}>Eye color</Text>
+      <Row>
+        {EYE_COLORS.map(({ name, value }) => (
+          <Pressable
+            key={value}
+            accessibilityRole="button"
+            accessibilityLabel={name}
+            accessibilityState={{ selected: value === device.eyeColor }}
+            onPress={() => updateDevice({ eyeColor: value })}
+            style={[
+              local.swatch,
+              { backgroundColor: value },
+              value === device.eyeColor && local.chosen,
+            ]}
+          />
+        ))}
+      </Row>
+      <Text style={styles.detail}>Fall asleep after</Text>
+      <Chips
+        options={SLEEP_AFTER_MINUTES.map((minutes) => ({
+          value: String(minutes),
+          label: minutes ? `${minutes} min` : 'Never',
+        }))}
+        value={String(device.sleepAfterMinutes)}
+        onSelect={(value) => updateDevice({ sleepAfterMinutes: Number(value) })}
+      />
 
       <Text style={styles.heading}>Wake word</Text>
       <WakeSettings settings={wake} />
     </Page>
   );
 }
+
+const local = StyleSheet.create({
+  swatch: { width: 40, height: 40, borderRadius: 20, borderWidth: 3, borderColor: 'transparent' },
+  chosen: { borderColor: '#f2f2f5' },
+});

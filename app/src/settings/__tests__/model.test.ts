@@ -32,7 +32,15 @@ const settings: AppSettings = {
     httpTools: [tool],
     discardWithoutPhrase: false,
   },
-  device: { camera: 'back', brightness: 0.5, captions: false, followUpSeconds: 20, setupDone: true },
+  device: {
+    camera: 'back',
+    brightness: 0.5,
+    captions: false,
+    followUpSeconds: 20,
+    eyeColor: '#ff5fae',
+    sleepAfterMinutes: 0,
+    setupDone: true,
+  },
 };
 
 const stored = () => JSON.parse(serializeSettings(settings));
@@ -43,6 +51,19 @@ test('saved settings are read back, without the tool headers', () => {
     ...settings,
     brain: { ...settings.brain, httpTools: [{ ...tool, headers: {} }] },
   });
+});
+
+test('settings saved before the eye color and sleep get their defaults', () => {
+  const value = stored();
+  delete value.device.eyeColor;
+  delete value.device.sleepAfterMinutes;
+  expect(parseSettings(value).device).toEqual({
+    ...settings.device,
+    eyeColor: '#3a7bd5',
+    sleepAfterMinutes: 5,
+  });
+  value.device = { ...value.device, eyeColor: 'red', sleepAfterMinutes: 2 };
+  expect(parseSettings(value).device).toMatchObject({ eyeColor: '#3a7bd5', sleepAfterMinutes: 5 });
 });
 
 test.each([undefined, null, 'text', 5, []])('%p gives the defaults', (value) => {
@@ -111,7 +132,7 @@ test('reads header lines', () => {
 
 test('settings saved without the follow-up time get the default', () => {
   const device = { camera: 'back', brightness: 0.5, captions: false, setupDone: true };
-  expect(parseSettings({ device }).device).toEqual({ ...device, followUpSeconds: 10 });
+  expect(parseSettings({ device }).device).toMatchObject({ ...device, followUpSeconds: 10 });
   expect(parseSettings({ device: { followUpSeconds: 0 } }).device.followUpSeconds).toBe(0);
   expect(parseSettings({ device: { followUpSeconds: 7 } }).device.followUpSeconds).toBe(10);
 });

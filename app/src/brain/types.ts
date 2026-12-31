@@ -53,7 +53,28 @@ export type BrainConfig = {
   discardWithoutPhrase: boolean;
 };
 
-export type Expression = 'neutral' | 'happy' | 'sad' | 'surprised' | 'curious';
+export type Expression =
+  | 'neutral'
+  | 'happy'
+  | 'laughing'
+  | 'excited'
+  | 'love'
+  | 'proud'
+  | 'playful'
+  | 'shy'
+  | 'curious'
+  | 'amazed'
+  | 'surprised'
+  | 'confused'
+  | 'skeptical'
+  | 'suspicious'
+  | 'worried'
+  | 'scared'
+  | 'sad'
+  | 'angry'
+  | 'annoyed'
+  | 'bored'
+  | 'sleepy';
 
 export type Photo = { base64: string; mediaType: 'image/jpeg' };
 

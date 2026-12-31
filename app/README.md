@@ -98,13 +98,18 @@ The app works in portrait and landscape. **Show what you said and the reply** hi
 Bot mode.
 
 After a spoken reply the robot keeps listening for a set time (**Keep listening after a reply**):
-speech without the wake word goes to the speech provider, and the eyes are green rings. There is no
+speech without the wake word goes to the speech provider, and a thin border shows in Bot mode. There is no
 echo cancellation, so the first 0.4 s after the reply does not start a recording. Telling the robot,
 in any words, to stop or be quiet makes the model call `end_conversation`, which ends this.
 A model that rejects tools is used without them, so it can neither move, look nor end the
 conversation by itself.
 
-In Bot mode, tap to stop the current action and hold to leave. Movement is simulated, because there
+In Bot mode the eyes use the whole screen. While a capture is open they are wide, in a listening color
+and inside a glowing border. When nothing happens they look around, after 40 seconds they start to
+play by themselves, and after the time set in **Fall asleep after** they sleep and the screen dims.
+The eye color is a setting. The poses and the behaviour are plain TypeScript in `src/ui/eyes`.
+
+In Bot mode, tap to stop the current action and hold to leave. A tap on a sleeping robot only wakes it. Movement is simulated, because there
 is no robot body yet. Lab does not send anything to the brain.
 
 ## Development

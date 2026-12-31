@@ -17,6 +17,9 @@ export type DeviceSettings = {
   captions: boolean;
   /** How long speech without the wake word is heard after a reply. Zero is off. */
   followUpSeconds: number;
+  eyeColor: string;
+  /** How long nothing happens before the robot falls asleep in Bot mode. Zero is never. */
+  sleepAfterMinutes: number;
   setupDone: boolean;
 };
 
@@ -25,6 +28,17 @@ export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 'set_expression'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
+export const SLEEP_AFTER_MINUTES = [0, 1, 5, 15, 30];
+export const EYE_COLORS = [
+  { name: 'Blue', value: '#3a7bd5' },
+  { name: 'Green', value: '#35c759' },
+  { name: 'Yellow', value: '#ffc933' },
+  { name: 'Orange', value: '#ff8a2b' },
+  { name: 'Red', value: '#ff4d5e' },
+  { name: 'Pink', value: '#ff5fae' },
+  { name: 'Purple', value: '#a66bff' },
+  { name: 'White', value: '#e4e4ee' },
+];
 
 export const textToSpeechOnly = (schema: Schema | undefined) =>
   schema === 'elevenlabs' || schema === 'deepgram';
@@ -51,7 +65,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
     httpTools: [],
     discardWithoutPhrase: true,
   },
-  device: { camera: 'front', brightness: 0.2, captions: true, followUpSeconds: 10, setupDone: false },
+  device: {
+    camera: 'front',
+    brightness: 0.2,
+    captions: true,
+    followUpSeconds: 10,
+    eyeColor: EYE_COLORS[0].value,
+    sleepAfterMinutes: 5,
+    setupDone: false,
+  },
 };
 
 type Json = Record<string, unknown>;
@@ -177,6 +199,11 @@ export function parseSettings(value: unknown): AppSettings {
       captions: bool(device.captions, defaults.device.captions),
       followUpSeconds:
         FOLLOW_UP_SECONDS.find((s) => s === device.followUpSeconds) ?? defaults.device.followUpSeconds,
+      eyeColor:
+        EYE_COLORS.find((color) => color.value === device.eyeColor)?.value ?? defaults.device.eyeColor,
+      sleepAfterMinutes:
+        SLEEP_AFTER_MINUTES.find((m) => m === device.sleepAfterMinutes) ??
+        defaults.device.sleepAfterMinutes,
       setupDone: bool(device.setupDone, defaults.device.setupDone),
     },
   };

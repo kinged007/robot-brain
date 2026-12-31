@@ -2,7 +2,7 @@ import * as Brightness from 'expo-brightness';
 import { useKeepAwake } from 'expo-keep-awake';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Animated,
   AppState,
@@ -20,39 +20,48 @@ import { CameraHost, useTakingPhoto } from '../device/camera';
 import type { Snapshot } from '../listener/listener';
 import { useSettings } from '../settings/store';
 import { useBack } from '../ui/components';
-import { Eyes } from '../ui/Eyes';
-import { eyeScale, face } from '../ui/face';
+import { BACKGROUND, Border, Eyes } from '../ui/Eyes';
+import { listeningColor } from '../ui/eyes/shapes';
+import { createStage } from '../ui/eyes/stage';
 
-function useDimmedScreen(brightness: number) {
-  useEffect(() => {
-    let previous: number | null = null;
-    let queue = Promise.resolve();
-    const run = (task: () => Promise<void>) => {
-      queue = queue.then(task).catch((error) => console.warn('Brightness', error));
-    };
-    const dim = () =>
+// Just above off, so that a sleeping screen can still be seen in a dark room.
+const ASLEEP_BRIGHTNESS = 0.01;
+
+function createDimmer() {
+  let previous: number | null = null;
+  let queue = Promise.resolve();
+  const run = (task: () => Promise<void>) => {
+    queue = queue.then(task).catch((error) => console.warn('Brightness', error));
+  };
+  return {
+    dim: (brightness: number) =>
       run(async () => {
         previous ??= await Brightness.getBrightnessAsync();
         await Brightness.setBrightnessAsync(brightness);
-      });
-    const restore = () =>
+      }),
+    restore: () =>
       run(async () => {
         if (previous === null) return;
         // Android: drop the app's override. iOS has no override, so write the old value back.
         if (Platform.OS === 'android') await Brightness.restoreSystemBrightnessAsync();
         else await Brightness.setBrightnessAsync(previous);
         previous = null;
-      });
+      }),
+  };
+}
 
-    dim();
+function useDimmedScreen(brightness: number) {
+  const [dimmer] = useState(createDimmer);
+
+  useEffect(() => {
+    dimmer.dim(brightness);
     const subscription = AppState.addEventListener('change', (state) =>
-      state === 'active' ? dim() : restore(),
+      state === 'active' ? dimmer.dim(brightness) : dimmer.restore(),
     );
-    return () => {
-      subscription.remove();
-      restore();
-    };
-  }, [brightness]);
+    return () => subscription.remove();
+  }, [brightness, dimmer]);
+
+  useEffect(() => () => dimmer.restore(), [dimmer]);
 }
 
 function useHiddenSystemBars() {
@@ -106,17 +115,48 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
   const { device } = useSettings();
   const takingPhoto = useTakingPhoto();
   useKeepAwake();
-  useDimmedScreen(device.brightness);
   useBack(onExit);
   useHiddenSystemBars();
   const [taps, setTaps] = useState(0);
   const hintOpacity = useFadingHint(taps);
   const insets = useSafeAreaInsets();
   const compact = useWindowDimensions().height < 500;
-  const [scale, setScale] = useState(1);
 
   const healthy = snapshot.status === 'listening' && !snapshot.error;
   const problem = view.error ?? (healthy ? null : (snapshot.error ?? MESSAGES[snapshot.status]));
+
+  const [stage] = useState(() => createStage(Date.now, Math.random));
+  const shot = useSyncExternalStore(stage.subscribe, stage.get);
+  const { capturing, followUp } = snapshot;
+  const { state, expression } = view;
+  const messageId = view.messages.at(-1)?.id ?? 0;
+  const sleepAfterMs = device.sleepAfterMinutes * 60000;
+  useLayoutEffect(() => () => stage.stop(), [stage]);
+  // Time in the background does not count towards sleep.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') stage.touch();
+    });
+    return () => subscription.remove();
+  }, [stage]);
+  // Before the screen is drawn, so that listening shows in the same frame as the wake.
+  useLayoutEffect(() => {
+    stage.update({
+      healthy,
+      capturing,
+      followUp,
+      takingPhoto,
+      state,
+      expression,
+      messageId,
+      sleepAfterMs,
+    });
+  }, [stage, healthy, capturing, followUp, takingPhoto, state, expression, messageId, sleepAfterMs]);
+  useDimmedScreen(shot.dim ? ASLEEP_BRIGHTNESS : device.brightness);
+  const wokeByTouch = useRef(false);
+
+  const listening = listeningColor(device.eyeColor);
+  const captions = device.captions && !shot.settled && Boolean(view.transcript || view.reply);
 
   return (
     <Pressable
@@ -125,78 +165,60 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
         {
           paddingTop: insets.top,
           paddingBottom: insets.bottom,
-          paddingLeft: insets.left + 24,
-          paddingRight: insets.right + 24,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
-      onPressIn={() => setTaps((count) => count + 1)}
-      onPress={assistant.cancel}
+      onPressIn={() => {
+        wokeByTouch.current = stage.touch();
+        setTaps((count) => count + 1);
+      }}
+      onPress={() => {
+        if (!wokeByTouch.current) assistant.cancel();
+      }}
       onLongPress={onExit}>
-      <View
-        style={[styles.eyes, !device.captions && styles.centered]}
-        onLayout={({ nativeEvent: { layout } }) => setScale(eyeScale(layout.width, layout.height))}>
-        <View style={{ transform: [{ scale }] }}>
-          <Eyes
-            face={face({
-              healthy,
-              capturing: snapshot.capturing,
-              followUp: snapshot.followUp,
-              takingPhoto,
-              state: view.state,
-              expression: view.expression,
-            })}
-          />
+      <View style={styles.eyes}>
+        <Eyes shot={shot} color={shot.border === 'strong' ? listening : device.eyeColor} />
+      </View>
+      {(view.action || problem || captions) && (
+        <View style={styles.footer}>
+          <Text style={styles.action} numberOfLines={1}>
+            {view.action}
+          </Text>
+          <Text style={styles.message} numberOfLines={2}>
+            {problem}
+          </Text>
+          {captions && (
+            <>
+              <Text
+                style={[styles.transcript, compact && styles.oneLine]}
+                numberOfLines={compact ? 1 : 2}>
+                {view.transcript}
+              </Text>
+              {/* The end of a long reply is the part being spoken. */}
+              <Text
+                style={[styles.reply, compact && styles.twoLines]}
+                numberOfLines={compact ? 2 : 4}
+                ellipsizeMode="head">
+                {view.reply}
+              </Text>
+            </>
+          )}
         </View>
-      </View>
-      {/* Without captions it takes no space, so the eyes are in the middle of the screen. */}
-      <View
-        style={[
-          styles.footer,
-          !device.captions && [
-            styles.overlay,
-            { bottom: insets.bottom, left: insets.left + 24, right: insets.right + 24 },
-          ],
-        ]}>
-        <Text style={styles.action} numberOfLines={1}>
-          {view.action}
-        </Text>
-        <Text style={styles.message} numberOfLines={2}>
-          {problem}
-        </Text>
-        {device.captions && (
-          <>
-            <Text
-              style={[styles.transcript, compact && styles.oneLine]}
-              numberOfLines={compact ? 1 : 2}>
-              {view.transcript}
-            </Text>
-            {/* The end of a long reply is the part being spoken. */}
-            <Text
-              style={[styles.reply, compact && styles.twoLines]}
-              numberOfLines={compact ? 2 : 4}
-              ellipsizeMode="head">
-              {view.reply}
-            </Text>
-          </>
-        )}
-      </View>
+      )}
       <Animated.Text style={[styles.hint, { bottom: insets.bottom + 24, opacity: hintOpacity }]}>
         tap to stop, hold to leave
       </Animated.Text>
+      <Border kind={shot.border} color={shot.border === 'strong' ? listening : device.eyeColor} />
       <CameraHost facing={device.camera} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#050507',
-  },
-  eyes: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  centered: { marginVertical: 72 },
-  footer: { paddingBottom: 48, alignItems: 'center' },
-  overlay: { position: 'absolute' },
+  screen: { flex: 1, backgroundColor: BACKGROUND },
+  eyes: { flex: 1 },
+  footer: { paddingHorizontal: 24, paddingBottom: 48, alignItems: 'center' },
   action: { color: '#3ad5d5', minHeight: 20, textAlign: 'center' },
   message: { color: '#d5533a', marginTop: 8, minHeight: 20, textAlign: 'center' },
   transcript: { color: '#70707c', marginTop: 8, minHeight: 36, textAlign: 'center' },
