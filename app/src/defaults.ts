@@ -1,4 +1,4 @@
-// Keyword models and detection values. The benchmark's results replace the values.
+// Keyword models and detection values, chosen with the wake word benchmark.
 
 /** The folder of each model, both in `assets/models` and on the phone, and its files. */
 export const MODELS = {
@@ -36,7 +36,7 @@ export const PHRASES: Phrase[] = [
   { label: 'hey robot', model: 'zhen', lines: ['HH EY1 R OW1 B AA2 T @HEY_ROBOT'], score: 3, threshold: 0.05, trailingBlanks: 0, maxActivePaths: 8 },
   { label: 'hey computer', model: 'gigaspeech', lines: ['▁HE Y ▁COMP U TER @HEY_COMPUTER'], score: 3, threshold: 0.05, trailingBlanks: 1, maxActivePaths: 8 },
   { label: 'hey jarvis', model: 'zhen', lines: ['HH EY1 JH AA1 R V AH0 S @HEY_JARVIS'], score: 5, threshold: 0.01, trailingBlanks: 0, maxActivePaths: 8 },
-  { label: 'okay robot', model: 'gigaspeech', lines: ['▁OKAY ▁RO B O T @OKAY_ROBOT'], score: 3, threshold: 0.05, trailingBlanks: 1, maxActivePaths: 8 },
+  { label: 'okay robot', model: 'gigaspeech', lines: ['▁OKAY ▁RO B O T @OKAY_ROBOT'], score: 3, threshold: 0.05, trailingBlanks: 1, maxActivePaths: 16 },
 ];
 
 /** The first phrase for a label that does not exist. */
@@ -44,8 +44,8 @@ export const findPhrase = (label?: string) => PHRASES.find((p) => p.label === la
 
 /** The phrase with the detection values that the user can change. */
 export function recommendedSettings(label?: string) {
-  const { label: phrase, threshold, score, trailingBlanks } = findPhrase(label);
-  return { phrase, threshold, score, trailingBlanks };
+  const { label: phrase, threshold, score, trailingBlanks, maxActivePaths } = findPhrase(label);
+  return { phrase, threshold, score, trailingBlanks, maxActivePaths };
 }
 
 export const DEFAULT_SETTINGS = { ...recommendedSettings(), chime: false };

@@ -49,7 +49,7 @@ computer, add `--variant release` (Android) or `--configuration Release` (iOS). 
    about 5 seconds.
    A second "hey robot" during a capture ends it and starts a new one.
 6. Repeat from different distances and with noise. Press **I said it and it missed** or
-   **False wake** when that happens, and adjust threshold, score and trailing blanks.
+   **False wake** when that happens, and adjust threshold, score, trailing blanks and matches tracked.
 7. Watch `backlog`: it must stay near 0. A growing value means the phone cannot decode in real time.
 8. Press **Bot mode** and repeat. Hold the screen to leave.
 9. Start a phone call and hang up, and send the app to the background and back. The status must not

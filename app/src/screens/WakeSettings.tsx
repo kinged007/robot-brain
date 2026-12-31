@@ -13,7 +13,7 @@ function Stepper({
   value,
 }: {
   name: string;
-  setting: 'threshold' | 'score' | 'trailingBlanks';
+  setting: 'threshold' | 'score' | 'trailingBlanks' | 'maxActivePaths';
   step: number;
   min: number;
   max: number;
@@ -48,6 +48,11 @@ export function WakeSettings({ settings }: { settings: Settings }) {
       <Stepper name="Threshold" setting="threshold" value={settings.threshold} step={0.01} min={0.01} max={0.9} />
       <Stepper name="Score" setting="score" value={settings.score} step={0.25} min={0.25} max={5} />
       <Stepper name="Trailing blanks" setting="trailingBlanks" value={settings.trailingBlanks} step={1} min={0} max={8} />
+      <Stepper name="Matches tracked" setting="maxActivePaths" value={settings.maxActivePaths} step={4} min={4} max={16} />
+      <Text style={styles.text}>
+        Higher misses less in noise, but wakes by mistake more often, and each false wake sends audio to the speech
+        provider.
+      </Text>
       <Button
         label="Recommended values"
         onPress={() => listener.applySettings(recommendedSettings(settings.phrase))}

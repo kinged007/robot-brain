@@ -53,7 +53,7 @@ export async function loadModels(): Promise<void> {
 }
 
 export async function initSpotter(settings: Settings): Promise<void> {
-  const { model, lines, maxActivePaths } = findPhrase(settings.phrase);
+  const { model, lines } = findPhrase(settings.phrase);
   const directory = new Directory(modelDir, model);
   await new File(directory, 'keywords.txt').write(lines.map((line) => `${line}\n`).join(''));
   check(
@@ -64,7 +64,7 @@ export async function initSpotter(settings: Settings): Promise<void> {
       keywordsThreshold: settings.threshold,
       keywordsScore: settings.score,
       numTrailingBlanks: settings.trailingBlanks,
-      maxActivePaths,
+      maxActivePaths: settings.maxActivePaths,
       numThreads: 1,
     }),
     'Keyword spotter',
