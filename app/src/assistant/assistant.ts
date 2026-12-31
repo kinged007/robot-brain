@@ -67,6 +67,7 @@ function create(): Brain {
         dispatch({ type: 'transcript', text });
       },
       onReply: (text) => dispatch({ type: 'reply', text }),
+      onRemark: (text) => dispatch({ type: 'remark', text }),
       onDiscard: () => dispatch({ type: 'error', message: 'Ignored: no wake phrase heard' }),
       onError: (message) => dispatch({ type: 'error', message }),
       onTurnEnd: (ended) => {
