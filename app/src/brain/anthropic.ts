@@ -9,7 +9,13 @@ const FALLBACK_MODELS = /^claude-(fable-5-[12]|opus-5(-[56])?|sonnet-5-[56])$/;
 const RETRY_DELAY_MS = 1000;
 
 export const anthropic: ChatSchema = {
-  user: (text) => ({ role: 'user', content: [{ type: 'text', text }] }),
+  user: (text, photo) => ({
+    role: 'user',
+    content: [
+      ...(photo ? [{ type: 'image', source: { type: 'base64', media_type: photo.mediaType, data: photo.base64 } }] : []),
+      { type: 'text', text },
+    ],
+  }),
   assistant: (text) => ({ role: 'assistant', content: [{ type: 'text', text }] }),
   results: (results) => [
     {

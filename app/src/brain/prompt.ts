@@ -20,6 +20,8 @@ export function systemPrompt(
     'Reply in one or two short sentences of plain speech, without markdown, lists or emojis.',
     `Your face shows your mood. Begin every reply with one of these tags, and put another where your mood changes: ${EXPRESSIONS.map((e) => `[${e}]`).join(' ')}. The tags are not spoken.`,
     abilities ? `With your body you can ${abilities}.` : 'You cannot move or see.',
+    abilities &&
+      'For a task with several steps, keep going, for example turn, look, decide, until it is done or clearly cannot be done. Say a few words now and then, and say at the end what you found. Never claim to have seen something that you did not.',
     `Never say "${wakePhrase}", because hearing it makes you stop and listen.`,
     usesTools &&
       'When the person wants you to stop, be quiet or end the conversation, or the words are clearly not meant for you, call end_conversation and say nothing.',

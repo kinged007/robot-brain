@@ -94,6 +94,9 @@ are stored only in secure storage.
 Plain http is allowed for servers on the home network. The settings screens warn when a base URL uses
 plain http to another address.
 
+One command can take up to 40 steps and 10 minutes, so that "find the cat" can turn and look until
+it is done. The wake word, a tap or leaving Bot mode stops it.
+
 The model sets the face with tags such as `[happy]` in its reply. They are not spoken or shown.
 
 The app works in portrait and landscape. **Show what you said and the reply** hides both texts in
