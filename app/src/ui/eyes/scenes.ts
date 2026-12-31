@@ -1,6 +1,6 @@
 import type { Expression } from '../../brain/types';
 import { EXPRESSIONS, pair, SPREAD } from './faces';
-import { Frame, Part, part } from './pose';
+import { Frame, Gaze, Part, part } from './pose';
 
 export type Random = () => number;
 
@@ -86,11 +86,12 @@ export function problem(): Frame[] {
 
 const shut = () => pair({ h: 0.04, w: 0.26 });
 
+const gape = (open: number, lid: number, h = 0.3) => [
+  ...pair({ h, lidTop: lid, lidBottom: lid / 3 }),
+  part('yawn', { shape: 'ring', dy: 0.27, w: 0.2, h: 0.24, radius: 0.5, opacity: open, loose: true }),
+];
+
 export function yawn(): Frame[] {
-  const gape = (open: number, lid: number, h = 0.3) => [
-    ...pair({ h, lidTop: lid, lidBottom: lid / 3 }),
-    part('yawn', { shape: 'ring', dy: 0.27, w: 0.2, h: 0.24, radius: 0.5, opacity: open, loose: true }),
-  ];
   const up = { x: 0, y: -0.06 };
   return [
     { face: gape(0, 0.4), ms: 900, move: 700 },
@@ -124,3 +125,28 @@ export function breathe(beat: number): Frame[] {
   const body = eyes(shut(), () => ({ h: inhale ? 0.055 : 0.035, dy: inhale ? 0.01 : 0.035 }));
   return [{ face: [...body, ...snores], ms: 2200, move: 2200 }];
 }
+
+/** An expression that the robot has by itself, as if it were thinking. */
+function quiet(face: Part[], random: Random, gaze?: Gaze): Frame[] {
+  return [
+    { face, gaze, ms: between(random, 2000, 4000), wink: true },
+    { face: pair(), ms: 400, wink: true },
+  ];
+}
+
+export const MOODS = {
+  yawn: (): Frame[] => [
+    { face: gape(0, 0.4), ms: 500 },
+    { face: gape(1, 0.55), gaze: { x: 0, y: -0.04 }, ms: 1400, move: 900 },
+    { face: gape(1, 0, 0.04), gaze: { x: 0, y: -0.04 }, ms: 600, move: 500 },
+    { face: gape(0, 0.5), ms: 600, move: 500 },
+    { face: pair(), ms: 400, wink: true },
+  ],
+  bored: (random: Random) => quiet(EXPRESSIONS.bored(), random),
+  sleepy: (random: Random) => quiet(EXPRESSIONS.sleepy(), random),
+  playful: (random: Random) => quiet(EXPRESSIONS.playful(), random),
+  happy: (random: Random) => quiet(EXPRESSIONS.happy(), random),
+  thinking: (random: Random) => quiet(EXPRESSIONS.curious(), random, { x: 0.05, y: -0.05 }),
+};
+
+export type Mood = keyof typeof MOODS;

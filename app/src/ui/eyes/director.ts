@@ -1,11 +1,20 @@
 import type { BrainState, Expression } from '../../brain/types';
-import { ActName, ACTS } from './acts';
+import { Act, ActName, ACTS } from './acts';
 import { EXPRESSIONS, pair, startled } from './faces';
 import { Frame, Gaze, Part } from './pose';
 import * as scenes from './scenes';
-import { between, pick, Random } from './scenes';
+import { between, Mood, MOODS, pick, Random } from './scenes';
 
-export const FIRST_ACT_MS = 3 * 60000;
+/** The first act comes after this long alone. */
+export const FIRST_ACT_MS = 125000;
+/** The quiet time after an act. Both allow two acts at most in five minutes. */
+export const ACT_GAP_MS = [80000, 95000] as const;
+/** The time from one quiet expression to the next. */
+export const MOOD_GAP_MS = [40000, 90000] as const;
+/** A quiet expression keeps this far from acts. */
+export const MOOD_CLEAR_MS = 15000;
+/** In this time before it falls asleep, it mostly yawns and looks sleepy. */
+const DROWSY_MS = 60000;
 /** An expression stays at least this long. */
 export const MIN_EXPRESSION_MS = 1500;
 export const LINGER_MS = 2500;
@@ -29,20 +38,22 @@ export type Input = {
   voices: boolean;
   /** Zero is never. */
   sleepAfterMs: number;
+  /** Width of the screen divided by its height. */
+  aspect: number;
 };
 
 type Scene = 'listening' | 'photo' | 'moving' | 'speaking' | 'thinking' | 'problem' | 'idle';
 
 type Queued = Frame & {
   act?: ActName;
+  /** Part of a quiet expression of its own. */
+  mood?: Mood;
   /** The screen is dimmed for sleep. */
   dim?: boolean;
   /** Applied at once, also where that would otherwise take a blink. */
   urgent?: boolean;
   /** A reaction that a quiet noise does not interrupt. */
   held?: boolean;
-  /** Comes with a blink. */
-  wink?: boolean;
 };
 
 export type Memory = {
@@ -74,6 +85,10 @@ export type Memory = {
   twice: boolean;
   lastAct: ActName | null;
   nextActAt: number;
+  /** The acts that have not had their turn yet. */
+  bag: ActName[];
+  lastMood: Mood | null;
+  moodAt: number;
 };
 
 export type Shot = Queued & {
@@ -119,6 +134,9 @@ export const initialMemory = (now: number): Memory => ({
   twice: false,
   lastAct: null,
   nextActAt: 0,
+  bag: [],
+  lastMood: null,
+  moodAt: now + MOOD_GAP_MS[0],
 });
 
 /** Something happened, such as a touch: ends sleep and any act. */
@@ -128,6 +146,7 @@ export const stir = (memory: Memory, now: number): Memory => ({
   sleepSince: now,
   brightSince: now,
   glanceAt: now + 8000,
+  moodAt: Math.max(memory.moodAt, now + MOOD_GAP_MS[0]),
   queue: [],
   until: now,
   asleep: false,
@@ -168,6 +187,7 @@ function reactions(memory: Memory, input: Input, now: number, events: Events): M
   const disturbed = {
     nextActAt: Math.max(memory.nextActAt, now + FIRST_ACT_MS),
     glanceAt: now + 8000,
+    moodAt: Math.max(memory.moodAt, now + MOOD_GAP_MS[0]),
     brightSince: now,
     until: now,
   };
@@ -216,7 +236,8 @@ function reactions(memory: Memory, input: Input, now: number, events: Events): M
     return {
       ...memory,
       ...disturbed,
-      queue: [{ face: pair(), ms: 800, gaze: { x, y: 0 }, move: 180 }, neutral()],
+      // Slower from the far end of the screen.
+      queue: [{ face: pair(), ms: 800, gaze: { x, y: 0 }, move: memory.frame.act ? 400 : 180 }, neutral()],
     };
   }
   return memory;
@@ -256,23 +277,66 @@ function next(memory: Memory, input: Input, now: number, random: Random): Memory
     const queue = scenes.breathe(memory.breaths).map((f) => ({ ...f, dim: true }));
     return { ...memory, queue, breaths: memory.breaths + 1 };
   }
-  const alone = !input.followUp && !input.voices && now - memory.idleSince >= FIRST_ACT_MS;
-  if (alone && now >= memory.nextActAt) {
-    const names = (Object.keys(ACTS) as ActName[]).filter((name) => name !== memory.lastAct);
-    const act = pick(random, names);
+  const showAt = actAt(memory, input);
+  if (now >= showAt) {
+    const bag = memory.bag.length ? memory.bag : (Object.keys(ACTS) as ActName[]);
+    const act = pick(
+      random,
+      bag.filter((name) => name !== memory.lastAct),
+    );
+    const make: Act = ACTS[act];
+    const queue = make(random, input.aspect).map((f) => ({ ...f, act }));
+    const end = now + queue.reduce((total, f) => total + f.ms, 0);
     return {
       ...memory,
-      queue: ACTS[act](random).map((f) => ({ ...f, act })),
+      queue,
+      bag: bag.filter((name) => name !== act),
       lastAct: act,
-      nextActAt: now + between(random, 4, 8) * 60000,
+      nextActAt: end + between(random, ...ACT_GAP_MS),
+      moodAt: Math.max(memory.moodAt, end + MOOD_CLEAR_MS + between(random, 0, MOOD_CLEAR_MS)),
     };
+  }
+  let { moodAt } = memory;
+  if (now >= moodAt) {
+    // Not right before an act, which moves it behind the act.
+    if (showAt - now < MOOD_CLEAR_MS + 5000) moodAt = showAt + 1;
+    else return express(memory, input, now, random);
   }
   if (now >= memory.glanceAt) {
     const gap = input.voices ? between(random, 4000, 8000) : between(random, 6000, 15000);
-    return { ...memory, queue: glance(random), glanceAt: now + gap };
+    return { ...memory, moodAt, queue: glance(random), glanceAt: now + gap };
   }
   const sleepAt = input.sleepAfterMs ? memory.sleepSince + input.sleepAfterMs : NEVER;
-  return { ...memory, queue: [neutral(Math.max(100, Math.min(memory.glanceAt, sleepAt) - now))] };
+  const wait = Math.min(memory.glanceAt, sleepAt, showAt, moodAt) - now;
+  return { ...memory, moodAt, queue: [neutral(Math.max(100, wait))] };
+}
+
+/** When the next act is due. */
+const actAt = (memory: Memory, input: Input) =>
+  input.followUp || input.voices
+    ? NEVER
+    : Math.max(memory.idleSince + FIRST_ACT_MS, memory.nextActAt);
+
+function express(memory: Memory, input: Input, now: number, random: Random): Memory {
+  const drowsy =
+    input.sleepAfterMs > 0 && memory.sleepSince + input.sleepAfterMs - now < DROWSY_MS;
+  const all = Object.keys(MOODS) as Mood[];
+  const likely: Mood[] = drowsy ? [...all, 'yawn', 'yawn', 'yawn', 'sleepy', 'sleepy', 'sleepy'] : all;
+  const mood = pick(
+    random,
+    likely.filter((name) => name !== memory.lastMood),
+  );
+  const queue = MOODS[mood](random).map((f) => ({ ...f, mood }));
+  const length = queue.reduce((total, f) => total + f.ms, 0);
+  return {
+    ...memory,
+    queue,
+    lastMood: mood,
+    // Also when the act was held back by voices and is due as soon as they end.
+    nextActAt: Math.max(memory.nextActAt, now + length + MOOD_CLEAR_MS),
+    moodAt: now + between(random, ...MOOD_GAP_MS),
+    glanceAt: Math.max(memory.glanceAt, now + length + 3000),
+  };
 }
 
 /** What to show now. Called when `wait` is over, and at once when the input changes. */
@@ -310,7 +374,11 @@ export function direct(
   if ((scene !== 'idle' && scene !== 'problem') || changedScene || input.followUp || newMessage || newExpression) {
     memory = { ...memory, brightSince: now };
   }
-  if (input.followUp && (memory.frame.act || memory.frame.dim)) {
+  // Counted from the end of a conversation.
+  if (scene !== 'idle' || input.followUp || newMessage) {
+    memory.moodAt = now + between(random, ...MOOD_GAP_MS);
+  }
+  if (input.followUp && (memory.frame.act || memory.frame.mood || memory.frame.dim)) {
     memory = { ...memory, queue: [], until: now };
   }
   if (scene !== 'idle' && scene !== 'speaking') memory.shown = 'neutral';

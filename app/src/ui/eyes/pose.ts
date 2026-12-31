@@ -38,6 +38,14 @@ export type Part = {
   text?: string;
   /** Does not move with the gaze. */
   loose?: boolean;
+  /**
+   * The place of a group of `bw` by `bh` around the part: -1 touches the left or top border and 1
+   * the other one, in any orientation. 0 is the middle. `dx` and `dy` come on top.
+   */
+  px: number;
+  py: number;
+  bw: number;
+  bh: number;
 };
 
 export type Gaze = { x: number; y: number };
@@ -66,6 +74,8 @@ export type Frame = {
   move?: number;
   /** At one speed. Otherwise they start and end slowly. */
   linear?: boolean;
+  /** Comes with a blink. */
+  wink?: boolean;
 };
 
 export function part(id: string, changes: Partial<Part> = {}): Part {
@@ -86,6 +96,10 @@ export function part(id: string, changes: Partial<Part> = {}): Part {
     tilt: 0,
     opacity: 1,
     tone: 'eye',
+    px: 0,
+    py: 0,
+    bw: 0,
+    bh: 0,
     ...changes,
   };
 }

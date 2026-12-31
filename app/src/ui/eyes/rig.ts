@@ -5,7 +5,7 @@
 
 import type { Shot } from './director';
 import { pair } from './faces';
-import type { Part } from './pose';
+import { DRIFT, Part } from './pose';
 import { createStore } from '../createStore';
 
 export const BLINK = { close: 90, open: 160 };
@@ -26,6 +26,8 @@ export type Value = {
 const CHANNELS = [
   'x',
   'y',
+  'px',
+  'py',
   'sx',
   'sy',
   'tilt',
@@ -54,9 +56,13 @@ type Held<V extends Value> = {
   present: boolean;
 };
 
+/** `px` and `py` are scaled by half the area, and `x` and `y` by its shorter side. */
 const targetsOf = (part: Part, spec: Part): Record<Channel, number> => ({
-  x: part.dx,
-  y: part.dy,
+  // Keeps the group inside the borders, also while the face drifts.
+  x: part.dx - part.px * (part.bw / 2 + DRIFT.limit),
+  y: part.dy - part.py * (part.bh / 2 + DRIFT.limit),
+  px: part.px,
+  py: part.py,
   sx: part.w / spec.w,
   sy: part.h / spec.h,
   tilt: part.tilt,
@@ -149,7 +155,7 @@ export function createRig<V extends Value>(make: (initial: number) => V) {
       const targets = targetsOf(part, item.node.spec);
       for (const channel of CHANNELS) {
         const fading = channel === 'opacity';
-        const placed = channel === 'x' || channel === 'y';
+        const placed = channel === 'x' || channel === 'y' || channel === 'px' || channel === 'py';
         // A part that was away appears where it belongs, and new views have their shape at once.
         const ms = !item.present ? (fading ? FADE_MS : 0) : rebuild && !placed ? 0 : shot.move;
         move(item, channel, targets[channel], ms, shot.linear);

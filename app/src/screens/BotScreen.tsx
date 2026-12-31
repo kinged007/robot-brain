@@ -147,7 +147,9 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
   const hintOpacity = useFadingHint(taps);
   const insets = useSafeAreaInsets();
   const drift = useDrift();
-  const compact = useWindowDimensions().height < 500;
+  const { width, height } = useWindowDimensions();
+  const compact = height < 500;
+  const aspect = width / height;
 
   const healthy = snapshot.status === 'listening' && !snapshot.error;
   const problem = view.error ?? (healthy ? null : (snapshot.error ?? MESSAGES[snapshot.status]));
@@ -182,6 +184,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
       noise,
       voices,
       sleepAfterMs,
+      aspect,
     });
   }, [
     stage,
@@ -195,6 +198,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
     noise,
     voices,
     sleepAfterMs,
+    aspect,
   ]);
   useDimmedScreen(dim ? ASLEEP_BRIGHTNESS : device.brightness);
   const wokeByTouch = useRef(false);

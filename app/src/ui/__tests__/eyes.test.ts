@@ -1,7 +1,8 @@
 import type { Expression } from '../../brain/types';
 import { EYE_COLORS, parseSettings } from '../../settings/model';
-import { ActName, ACTS } from '../eyes/acts';
+import { Act, ActName, ACTS } from '../eyes/acts';
 import {
+  ACT_GAP_MS,
   direct,
   FADE_AFTER_MS,
   FIRST_ACT_MS,
@@ -10,6 +11,8 @@ import {
   LINGER_MS,
   Memory,
   MIN_EXPRESSION_MS,
+  MOOD_CLEAR_MS,
+  MOOD_GAP_MS,
   NAP_MS,
   SETTLE_MS,
   Shot,
@@ -38,6 +41,7 @@ const input: Input = {
   noise: null,
   voices: false,
   sleepAfterMs: 5 * MINUTE,
+  aspect: LANDSCAPE.width / LANDSCAPE.height,
 };
 
 function seeded(seed: number) {
@@ -76,13 +80,33 @@ const looks = (face: Part[]) => JSON.stringify(face);
 const forward = (shot: Shot) => shot.gaze.x === 0 && shot.gaze.y === 0;
 const sum = (shots: Timed[]) => shots.reduce((total, s) => total + s.lasts, 0);
 
-describe.each([PORTRAIT, LANDSCAPE])('in a %p area', (area) => {
+/** Where the renderer puts a part, in pixels from the middle of the area. */
+function placed(part: Part, area: Area, gaze = { x: 0, y: 0 }) {
   const unit = Math.min(area.width, area.height);
+  const along = (place: number, size: number, box: number, offset: number) =>
+    (place * size) / 2 + (offset - place * (box / 2 + DRIFT.limit)) * unit;
+  return {
+    x: along(part.px, area.width, part.bw, part.dx + (part.loose ? 0 : gaze.x)),
+    y: along(part.py, area.height, part.bh, part.dy + (part.loose ? 0 : gaze.y)),
+    w: Math.abs(part.w) * unit,
+    h: part.h * unit,
+  };
+}
 
-  test('the eyes stay in it and near the middle', () => {
+const inside = (part: Part, area: Area, gaze?: { x: number; y: number }) => {
+  const { x, y, w, h } = placed(part, area, gaze);
+  // The drift can move everything a little further.
+  const room = DRIFT.limit * Math.min(area.width, area.height) - 0.5;
+  return Math.abs(x) + w / 2 <= area.width / 2 - room && Math.abs(y) + h / 2 <= area.height / 2 - room;
+};
+
+describe.each([PORTRAIT, LANDSCAPE])('in a %p area', (area) => {
+  const aspect = area.width / area.height;
+
+  test('outside shows the eyes stay near the middle', () => {
     const random = seeded(3);
     const frames = [
-      ...run(initialMemory(0), 0, 30 * MINUTE, {}, random).shots,
+      ...run(initialMemory(0), 0, 30 * MINUTE, { aspect }, random).shots.filter((s) => !s.act),
       ...scenes.listening(),
       ...scenes.photo(),
       ...scenes.moving(),
@@ -91,29 +115,125 @@ describe.each([PORTRAIT, LANDSCAPE])('in a %p area', (area) => {
       ...scenes.yawn(),
       ...[0, 1, 2, 3, 4].flatMap(scenes.breathe),
       ...(Object.keys(EXPRESSIONS) as Expression[]).flatMap((name) => scenes.speaking(name, random)),
-      ...NAMES.flatMap((name) => ACTS[name](random)),
+      ...Object.values(scenes.MOODS).flatMap((mood) => mood(random)),
     ];
     for (const { face, gaze = { x: 0, y: 0 } } of frames) {
       expect(Math.abs(gaze.x)).toBeLessThanOrEqual(GAZE_LIMIT.x);
       expect(Math.abs(gaze.y)).toBeLessThanOrEqual(GAZE_LIMIT.y);
       expect(eyesOf(face)).toHaveLength(2);
       for (const eye of eyesOf(face)) {
-        expect(Math.abs(eye.dx + gaze.x) + eye.w / 2).toBeLessThanOrEqual(area.width / unit / 2);
-        expect(Math.abs(eye.dy + gaze.y) + eye.h / 2).toBeLessThanOrEqual(area.height / unit / 2);
+        expect(eye.px).toBe(0);
+        expect(inside(eye, area, gaze)).toBe(true);
       }
+    }
+  });
+
+  test.each(NAMES)('%s stays on the screen and returns to the middle', (name) => {
+    const make: Act = ACTS[name];
+    for (let seed = 1; seed <= 20; seed++) {
+      const frames = make(seeded(seed * 7919), aspect);
+      for (const { face, gaze } of frames) {
+        expect(new Set(face.map((p) => p.id)).size).toBe(face.length);
+        // It leaves the screen on purpose.
+        if (name === 'peek') continue;
+        for (const part of face.filter((p) => p.opacity > 0)) expect(inside(part, area, gaze)).toBe(true);
+      }
+      for (const end of [frames[0], frames.at(-1)!]) {
+        expect(eyesOf(end.face)).toEqual(pair());
+        expect(end.gaze).toBeUndefined();
+      }
+      expect(frames.reduce((total, f) => total + f.ms, 0)).toBeLessThan(18000);
+    }
+  });
+
+  test.each<ActName>(['pong', 'peek', 'chase', 'screensaver'])('%s reaches the borders', (name) => {
+    const make: Act = ACTS[name];
+    const boxes = make(seeded(5), aspect).flatMap((f) => eyesOf(f.face).map((p) => placed(p, area)));
+    expect(Math.max(...boxes.map((b) => Math.abs(b.x) + b.w / 2))).toBeGreaterThan(area.width * 0.4);
+    expect(Math.max(...boxes.map((b) => Math.abs(b.y) + b.h / 2))).toBeGreaterThan(area.height * 0.4);
+  });
+});
+
+test('chase follows the borders at a steady speed', () => {
+  for (const { width, height } of [PORTRAIT, LANDSCAPE]) {
+    const frames = ACTS.chase(seeded(1), width / height);
+    const speeds = frames.flatMap((f, i) => {
+      if (!f.linear) return [];
+      const [a, b] = [frames[i - 1], f].map((frame) => placed(eyesOf(frame.face)[0], { width, height }));
+      // Along one border, never across a corner.
+      expect(Math.min(Math.abs(a.x - b.x), Math.abs(a.y - b.y))).toBeLessThan(width * 0.05);
+      return [Math.hypot(a.x - b.x, a.y - b.y) / f.ms];
+    });
+    expect(Math.max(...speeds) / Math.min(...speeds)).toBeLessThan(2);
+  }
+});
+
+const MOOD_NAMES = Object.keys(scenes.MOODS);
+
+/** The starts of the shows or of the quiet expressions, with their frames. */
+function episodes(shots: Timed[], kind: 'act' | 'mood') {
+  const list: { name: string; time: number; end: number; frames: Timed[] }[] = [];
+  shots.forEach((shot, i) => {
+    const name = shot[kind];
+    if (!name) return;
+    if (shots[i - 1]?.[kind] !== name) list.push({ name, time: shot.time, end: 0, frames: [] });
+    const last = list.at(-1)!;
+    last.frames.push(shot);
+    last.end = shot.time + shot.lasts;
+  });
+  return list;
+}
+
+const hour = () => run(initialMemory(0), 0, 60 * MINUTE, { sleepAfterMs: 0 }).shots;
+
+test('idle eyes look ahead nearly all the time, with only quiet expressions of their own', () => {
+  const quiet = hour().filter((s) => !s.act);
+  expect(sum(quiet.filter(forward)) / sum(quiet)).toBeGreaterThan(0.85);
+  expect(new Set(quiet.filter((s) => !s.mood).map((s) => looks(s.face)))).toEqual(new Set([neutral]));
+  expect(MOOD_NAMES.sort()).toEqual(['bored', 'happy', 'playful', 'sleepy', 'thinking', 'yawn']);
+  for (const { face } of quiet) {
+    expect(face.some((p) => p.id === 'mark' || p.shape === 'heart')).toBe(false);
+  }
+});
+
+test('quiet expressions are rare, short, varied and away from the shows', () => {
+  const shots = hour();
+  const moods = episodes(shots, 'mood');
+  const acts = episodes(shots, 'act');
+  expect(new Set(moods.map((m) => m.name))).toEqual(new Set(MOOD_NAMES));
+  expect(moods.length).toBeGreaterThan(30);
+  moods.forEach((mood, i) => {
+    expect(mood.end - mood.time).toBeGreaterThanOrEqual(2000);
+    expect(mood.end - mood.time).toBeLessThanOrEqual(4600);
+    if (i) {
+      expect(mood.name).not.toBe(moods[i - 1].name);
+      expect(mood.time - moods[i - 1].time).toBeGreaterThanOrEqual(MOOD_GAP_MS[0]);
+    }
+    for (const act of acts) {
+      expect(mood.end + MOOD_CLEAR_MS <= act.time || act.end + MOOD_CLEAR_MS <= mood.time).toBe(true);
     }
   });
 });
 
-test('idle eyes look ahead nearly all the time, without expressions', () => {
-  const { shots } = run(initialMemory(0), 0, 10 * MINUTE, { sleepAfterMs: 0 });
-  const quiet = shots.filter((s) => !s.act);
-  expect(sum(quiet.filter(forward)) / sum(quiet)).toBeGreaterThan(0.85);
-  expect(new Set(quiet.map((s) => looks(s.face)))).toEqual(new Set([neutral]));
+test('no quiet expression right after a conversation or during the follow-up window', () => {
+  const after = run(idle({ state: 'speaking' }, 90000).memory, 90000, 90000 + 20000).shots;
+  expect(after.some((s) => s.mood)).toBe(false);
+  const open = run(initialMemory(0), 0, 10 * MINUTE, { followUp: true }).shots;
+  expect(open.some((s) => s.mood || s.act)).toBe(false);
+});
+
+test('it mostly yawns and looks sleepy before falling asleep', () => {
+  const names: string[] = [];
+  for (let seed = 1; seed <= 60; seed++) {
+    const shots = run(initialMemory(0), 0, 5 * MINUTE, {}, seeded(seed * 104729)).shots;
+    names.push(...episodes(shots, 'mood').filter((m) => m.time > 4 * MINUTE).map((m) => m.name));
+  }
+  expect(names.filter((n) => n === 'yawn' || n === 'sleepy').length / names.length).toBeGreaterThan(0.45);
 });
 
 test('glances and blinks are irregular and calm', () => {
-  const { shots } = run(initialMemory(0), 0, 2 * MINUTE, { sleepAfterMs: 0 });
+  const undisturbed = { ...initialMemory(0), moodAt: Infinity, nextActAt: Infinity };
+  const { shots } = run(undisturbed, 0, 2 * MINUTE, { sleepAfterMs: 0 });
   const times = (matches: (shot: Timed, before: Timed) => boolean) =>
     shots.flatMap((s, i) => (i && matches(s, shots[i - 1]) ? [s.time] : []));
   const gaps = (list: number[]) => list.slice(1).map((time, i) => time - list[i]);
@@ -128,29 +248,78 @@ test('glances and blinks are irregular and calm', () => {
   expect(new Set(blinks).size).toBeGreaterThan(5);
 });
 
-test('acts come rarely, are short, and start and end in the neutral look', () => {
-  const { shots } = run(initialMemory(0), 0, 60 * MINUTE, { sleepAfterMs: 0 });
-  const played: { name: ActName; time: number; frames: Timed[] }[] = [];
-  shots.forEach((shot, i) => {
-    if (!shot.act) return;
-    if (shots[i - 1].act !== shot.act) played.push({ name: shot.act, time: shot.time, frames: [] });
-    played.at(-1)!.frames.push(shot);
-  });
-  expect(played[0].time).toBeGreaterThanOrEqual(FIRST_ACT_MS);
-  expect(played[0].time).toBeLessThan(FIRST_ACT_MS + 20000);
-  expect(new Set(played.map((p) => p.name))).toEqual(new Set(NAMES));
-  played.slice(1).forEach((act, i) => {
-    expect(act.name).not.toBe(played[i].name);
-    expect(act.time - played[i].time).toBeGreaterThanOrEqual(4 * MINUTE);
-    expect(act.time - played[i].time).toBeLessThan(8 * MINUTE + 20000);
-  });
-  for (const { frames } of played) {
-    expect(sum(frames)).toBeLessThanOrEqual(10000);
-    for (const frame of [frames[0], frames.at(-1)!]) {
-      expect(eyesOf(frame.face)).toEqual(pair());
-      expect(forward(frame)).toBe(true);
-    }
+test('the shows take about a tenth of the time, with quiet between them', () => {
+  let inShows = 0;
+  let total = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const { shots } = run(initialMemory(0), 0, 60 * MINUTE, { sleepAfterMs: 0 }, seeded(seed * 104729));
+    total += sum(shots);
+    inShows += sum(shots.filter((s) => s.act));
+    const shows = episodes(shots, 'act');
+    shows.slice(1).forEach((show, i) => {
+      expect(show.time - shows[i].end).toBeGreaterThanOrEqual(ACT_GAP_MS[0]);
+    });
   }
+  expect(inShows / total).toBeGreaterThan(0.08);
+  expect(inShows / total).toBeLessThan(0.12);
+});
+
+test('every show has its turn before one repeats, never twice in a row', () => {
+  const names = episodes(hour(), 'act').map((s) => s.name);
+  expect(NAMES).toHaveLength(9);
+  for (let start = 0; start + 9 <= names.length; start += 9) {
+    expect(new Set(names.slice(start, start + 9)).size).toBe(9);
+  }
+  expect(names.length).toBeGreaterThanOrEqual(18);
+  names.slice(1).forEach((name, i) => expect(name).not.toBe(names[i]));
+});
+
+test('one or two shows come before it falls asleep after five minutes', () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const shots = run(initialMemory(0), 0, 6 * MINUTE, {}, seeded(seed * 104729)).shots;
+    const shows = episodes(shots, 'act');
+    expect(shows.length).toBeGreaterThanOrEqual(1);
+    expect(shows.length).toBeLessThanOrEqual(2);
+    expect(shows[0].time).toBeGreaterThanOrEqual(FIRST_ACT_MS);
+    expect(shows[0].time).toBeLessThan(FIRST_ACT_MS + 3000);
+  }
+});
+
+/** Runs until the middle of the named show. */
+function during(name: ActName) {
+  let memory = initialMemory(0);
+  const random = seeded(11);
+  const changes = { sleepAfterMs: 0 };
+  let now = 0;
+  memory = { ...memory, bag: [name] };
+  for (;;) {
+    const next = direct(memory, { ...input, ...changes }, now, random);
+    memory = next.memory;
+    if (next.shot.act) break;
+    now += next.shot.wait;
+  }
+  const middle = now + 3000;
+  const played = run(memory, now + memory.frame.ms, middle, changes, random);
+  return { memory: played.memory, now: middle };
+}
+
+test.each(NAMES)('a capture, a touch and a noise end %s at once', (name) => {
+  const { memory, now } = during(name);
+  expect(memory.lastAct).toBe(name);
+  for (const changes of [
+    { capturing: true },
+    { noise: { id: 1, loud: false } },
+    { noise: { id: 1, loud: true } },
+    { voices: true },
+    { followUp: true },
+  ]) {
+    const after = step(memory, now, { sleepAfterMs: 0, ...changes });
+    expect(after.shot.act).toBeUndefined();
+    expect(after.memory.queue.some((f) => f.act)).toBe(false);
+    expect(eyesOf(after.shot.face).every((p) => p.px === 0 && p.py === 0)).toBe(true);
+  }
+  expect(step(memory, now, { capturing: true }).shot.face).toEqual(scenes.listening()[0].face);
+  expect(step(stir(memory, now), now, { sleepAfterMs: 0 }).shot.act).toBeUndefined();
 });
 
 test('transcribing and thinking are one view, with dots that come after a moment', () => {
@@ -192,7 +361,7 @@ test('an expression comes from the reply, stays a while and leaves', () => {
 test('listening ends everything in the same update', () => {
   const busy = [
     run(initialMemory(0), 0, 2 * MINUTE, { sleepAfterMs: MINUTE }),
-    run(initialMemory(0), 0, FIRST_ACT_MS + 15000, { sleepAfterMs: 0 }),
+    run(initialMemory(0), 0, FIRST_ACT_MS + 5000, { sleepAfterMs: 0 }),
     idle({ state: 'speaking', expression: 'love' }),
   ];
   expect(busy[0].memory.asleep).toBe(true);
