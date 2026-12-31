@@ -3,17 +3,25 @@ import { Asset } from 'expo-asset';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { Recognizer, VAD_SAMPLE_RATE } from '../core/pipeline';
-import { MODEL_FILES, PHRASES, Settings, VAD_CONFIG } from '../defaults';
+import { findPhrase, ModelName, MODELS, Settings, VAD_CONFIG, VAD_FILE } from '../defaults';
 
-// Keys match MODEL_FILES. Metro needs literal paths.
+// Keys match MODELS. Metro needs literal paths.
 /* eslint-disable @typescript-eslint/no-require-imports */
-const MODEL_ASSETS: Record<keyof typeof MODEL_FILES, number> = {
-  encoder: require('../../assets/models/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'),
-  decoder: require('../../assets/models/decoder-epoch-12-avg-2-chunk-16-left-64.onnx'),
-  joiner: require('../../assets/models/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx'),
-  tokens: require('../../assets/models/tokens.txt'),
-  vad: require('../../assets/models/silero_vad_v5.onnx'),
+const MODEL_ASSETS: Record<ModelName, Record<keyof (typeof MODELS)[ModelName], number>> = {
+  zhen: {
+    encoder: require('../../assets/models/zhen/encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx'),
+    decoder: require('../../assets/models/zhen/decoder-epoch-13-avg-2-chunk-16-left-64.onnx'),
+    joiner: require('../../assets/models/zhen/joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx'),
+    tokens: require('../../assets/models/zhen/tokens.txt'),
+  },
+  gigaspeech: {
+    encoder: require('../../assets/models/gigaspeech/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx'),
+    decoder: require('../../assets/models/gigaspeech/decoder-epoch-12-avg-2-chunk-16-left-64.onnx'),
+    joiner: require('../../assets/models/gigaspeech/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx'),
+    tokens: require('../../assets/models/gigaspeech/tokens.txt'),
+  },
 };
+const VAD_ASSET: number = require('../../assets/models/silero_vad_v5.onnx');
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const modelDir = new Directory(Paths.document, 'models');
@@ -23,35 +31,40 @@ function check(result: { success: boolean; error?: string }, what: string) {
 }
 
 /** The native code reads models from plain files, so the bundled assets are copied out. */
+async function copyAsset(module: number, directory: Directory, name: string): Promise<void> {
+  const asset = await Asset.fromModule(module).downloadAsync();
+  if (!asset.localUri) throw new Error(`Model asset is missing: ${name}`);
+  await new File(asset.localUri).copy(new File(directory, name), { overwrite: true });
+}
+
 export async function loadModels(): Promise<void> {
-  modelDir.create({ idempotent: true, intermediates: true });
-  for (const key of Object.keys(MODEL_FILES) as (keyof typeof MODEL_FILES)[]) {
-    const asset = await Asset.fromModule(MODEL_ASSETS[key]).downloadAsync();
-    if (!asset.localUri) throw new Error(`Model asset is missing: ${MODEL_FILES[key]}`);
-    await new File(asset.localUri).copy(new File(modelDir, MODEL_FILES[key]), { overwrite: true });
+  for (const model of Object.keys(MODELS) as ModelName[]) {
+    const directory = new Directory(modelDir, model);
+    directory.create({ idempotent: true, intermediates: true });
+    for (const key of Object.keys(MODELS[model]) as (keyof (typeof MODELS)[ModelName])[]) {
+      await copyAsset(MODEL_ASSETS[model][key], directory, MODELS[model][key]);
+    }
   }
+  await copyAsset(VAD_ASSET, modelDir, VAD_FILE);
   check(
-    await VAD.init({ modelDir: modelDir.uri, modelFile: MODEL_FILES.vad, ...VAD_CONFIG }),
+    await VAD.init({ modelDir: modelDir.uri, modelFile: VAD_FILE, ...VAD_CONFIG }),
     'Voice activity detector',
   );
 }
 
 export async function initSpotter(settings: Settings): Promise<void> {
-  const phrase = PHRASES.find((p) => p.label === settings.phrase) ?? PHRASES[0];
-  await new File(modelDir, 'keywords.txt').write(`${phrase.line}\n`);
+  const { model, lines, maxActivePaths } = findPhrase(settings.phrase);
+  const directory = new Directory(modelDir, model);
+  await new File(directory, 'keywords.txt').write(lines.map((line) => `${line}\n`).join(''));
   check(
     await KWS.init({
-      modelDir: modelDir.uri,
-      modelFiles: {
-        encoder: MODEL_FILES.encoder,
-        decoder: MODEL_FILES.decoder,
-        joiner: MODEL_FILES.joiner,
-        tokens: MODEL_FILES.tokens,
-      },
+      modelDir: directory.uri,
+      modelFiles: MODELS[model],
       keywordsFile: 'keywords.txt',
       keywordsThreshold: settings.threshold,
       keywordsScore: settings.score,
       numTrailingBlanks: settings.trailingBlanks,
+      maxActivePaths,
       numThreads: 1,
     }),
     'Keyword spotter',

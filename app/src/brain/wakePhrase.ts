@@ -5,6 +5,9 @@ const VARIANTS: Record<string, string[]> = {
   okay: ['okay', 'ok', 'kay'],
 };
 
+/** Names that ordinary sentences use often, so that alone they count only at the start of a clause. */
+const EVERYDAY_NAMES = ['computer'];
+
 type Word = { text: string; start: number; end: number };
 
 function words(transcript: string): Word[] {
@@ -24,22 +27,30 @@ export function normalize(text: string): string {
     .trim();
 }
 
-/** The number of letters that have to be added, dropped or changed. */
+/** The number of letters that have to be added, dropped or changed, or neighbours swapped. */
 function distance(a: string, b: string): number {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let previous = row;
   for (let i = 1; i <= a.length; i++) {
     const next = [i];
     for (let j = 1; j <= b.length; j++) {
       next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        next[j] = Math.min(next[j], previous[j - 2] + 1);
+      }
     }
+    previous = row;
     row = next;
   }
   return row[b.length];
 }
 
 /** A likely mishearing of the name, such as "Robert" for "robot". */
-const similar = (word: string, name: string) =>
-  (name.length >= 3 && word.startsWith(name.slice(0, 3))) || (name.length >= 5 && distance(word, name) <= 2);
+function similar(word: string, name: string): boolean {
+  // A long name needs more than 3 letters: "come" is not "computer".
+  const prefix = name.slice(0, Math.max(3, name.length - 3));
+  return (name.length >= 3 && word.startsWith(prefix)) || (name.length >= 5 && distance(word, name) <= 2);
+}
 
 const isVariant = (word: string, expected: string) => (VARIANTS[expected] ?? [expected]).includes(word);
 
@@ -75,6 +86,7 @@ export function afterWakePhrase(transcript: string, phrase: string): string | nu
       if (exact && !before.every((word, j) => list[i + j]?.text === word)) continue;
       // With a mishearing of the name, "he" for "hey" would also match "I think he got it".
       if (before.length && (list[i].text === 'a' || (loose && !exact)) && !startsClause(i)) continue;
+      if (!before.length && EVERYDAY_NAMES.includes(name) && !startsClause(i)) continue;
       const length = matchAt(list, i, before, name, loose);
       if (length) return { at: i, length };
     }

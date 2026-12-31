@@ -10,7 +10,7 @@ Requirements: Node 22 or newer, npm, `tar` with bzip2, and for builds either And
 
 ```bash
 npm install          # also downloads the sherpa-onnx native libraries
-npm run models       # downloads and verifies the keyword and VAD models into assets/models
+npm run models       # downloads and verifies the two keyword models and the VAD model into assets/models
 ```
 
 `npm install` runs the postinstall script of `@siteed/sherpa-onnx.rn`, which downloads
@@ -19,6 +19,10 @@ npm run models       # downloads and verifies the keyword and VAD models into as
 `npm approve-scripts @siteed/sherpa-onnx.rn` and then `npm rebuild @siteed/sherpa-onnx.rn`.
 
 The models are not committed. They are bundled into the app, so it works offline once installed.
+
+Each wake phrase has its own keyword model and detection values: the sherpa-onnx `zh-en` model
+(`assets/models/zhen`) or the `gigaspeech` model (`assets/models/gigaspeech`). The `zh-en` archive
+contains no licence file, so its terms must be settled before any public release.
 
 ## Run on a phone
 
@@ -106,7 +110,7 @@ npm test
 - `src/settings`: settings validation and storage.
 - `src/assistant`: connects the listener and the device layer to the brain.
 - `src/screens` and `src/ui`: screens and shared components.
-- `src/defaults.ts`: detection defaults and encoded keyword lines. Saved settings on a phone
-  override the defaults. New model file names also go into `scripts/fetch-models.mjs` and
-  `src/listener/recognizer.ts`.
+- `src/defaults.ts`: the wake phrases with their model, keyword lines and detection values. Saved
+  settings on a phone override the values until **Recommended values** is pressed. New model file
+  names also go into `scripts/fetch-models.mjs` and `src/listener/recognizer.ts`.
 - `modules/recording-feedback`: iOS module that enables vibration and the chime while recording.

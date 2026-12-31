@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
 
-import { PHRASES, Settings } from '../defaults';
+import { PHRASES, recommendedSettings, Settings } from '../defaults';
 import { listener } from '../listener/listener';
 import { Button, Chips, styles, Toggle } from '../ui/components';
 
@@ -41,11 +41,17 @@ export function WakeSettings({ settings }: { settings: Settings }) {
       <Chips
         options={PHRASES.map(({ label }) => ({ value: label, label }))}
         value={settings.phrase}
-        onSelect={(phrase) => listener.applySettings({ phrase })}
+        onSelect={(phrase) => {
+          if (phrase !== settings.phrase) listener.applySettings(recommendedSettings(phrase));
+        }}
       />
-      <Stepper name="Threshold" setting="threshold" value={settings.threshold} step={0.05} min={0.05} max={0.9} />
+      <Stepper name="Threshold" setting="threshold" value={settings.threshold} step={0.01} min={0.01} max={0.9} />
       <Stepper name="Score" setting="score" value={settings.score} step={0.25} min={0.25} max={5} />
       <Stepper name="Trailing blanks" setting="trailingBlanks" value={settings.trailingBlanks} step={1} min={0} max={8} />
+      <Button
+        label="Recommended values"
+        onPress={() => listener.applySettings(recommendedSettings(settings.phrase))}
+      />
       <Toggle
         label="Chime (the microphone records it)"
         value={settings.chime}
