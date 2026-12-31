@@ -35,16 +35,24 @@ const BUILT_IN: Record<string, ToolSpec> = {
   },
 };
 
+/** Always sent, and not one of the tools that can be switched off. */
+export const END_CONVERSATION: ToolSpec = {
+  name: 'end_conversation',
+  description:
+    'Stop moving and speaking, and stop listening until you are called again. Call it when the person wants you to stop, be quiet, cancel or end the conversation, in any words or language, or when the words are clearly not meant for you. Not for "stop the music", "don\'t stop" or "stop joking and tell me a story".',
+  parameters: object(),
+};
+
 export type Toolbox = { specs: ToolSpec[]; http: Map<string, HttpTool> };
 
 export function toolbox({ enabledTools, httpTools }: BrainConfig): Toolbox {
-  const specs = enabledTools.map((name) => BUILT_IN[name]).filter(Boolean);
+  const specs = [...enabledTools.map((name) => BUILT_IN[name]).filter(Boolean), END_CONVERSATION];
   const http = new Map<string, HttpTool>();
   for (const tool of httpTools) {
     // One invalid or repeated name makes a server reject the whole request.
     const base = tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'tool';
     let name = base;
-    for (let n = 2; name in BUILT_IN || http.has(name); n++) name = `${base}_${n}`;
+    for (let n = 2; name in BUILT_IN || name === END_CONVERSATION.name || http.has(name); n++) name = `${base}_${n}`;
     http.set(name, tool);
     specs.push({
       name,

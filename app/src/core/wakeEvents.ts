@@ -1,8 +1,8 @@
 import { encodeWav } from './audio';
 
 export type WakeListener = {
-  /** `captureId` is new for each wake. */
-  onWake: (captureId: number) => void;
+  /** `captureId` is new for each wake. `followUp`: speech in the follow-up window, without a wake word. */
+  onWake: (captureId: number, followUp?: boolean) => void;
   /** A later capture with the same id starts with the same audio and replaces the earlier one. */
   onCapture: (captureId: number, wav: Uint8Array) => void;
 };
@@ -21,9 +21,9 @@ export class WakeEvents {
     };
   }
 
-  wake(): void {
+  wake(followUp = false): void {
     this.captureId++;
-    this.emit((listener) => listener.onWake(this.captureId));
+    this.emit((listener) => listener.onWake(this.captureId, followUp));
   }
 
   capture(samples: Float32Array, sampleRate: number): Uint8Array {

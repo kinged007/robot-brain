@@ -13,7 +13,7 @@ import { CameraHost } from '../device/camera';
 import { useSettings } from '../settings/store';
 import { Button, Row, styles, TOP_PADDING, useBack } from '../ui/components';
 
-export function ChatScreen({ onExit }: { onExit: () => void }) {
+export function ChatScreen({ followUp, onExit }: { followUp: boolean; onExit: () => void }) {
   const view = useAssistantView();
   const { device } = useSettings();
   const [input, setInput] = useState('');
@@ -50,6 +50,7 @@ export function ChatScreen({ onExit }: { onExit: () => void }) {
       <Text style={styles.detail}>
         {view.state}, {view.expression}
         {view.action ? `, ${view.action}` : ''}
+        {followUp ? ', listening without the wake word' : ''}
       </Text>
       {view.error && <Text style={styles.error}>{view.error}</Text>}
       <View style={styles.row}>

@@ -31,7 +31,7 @@ const settings: AppSettings = {
     httpTools: [tool],
     discardWithoutPhrase: false,
   },
-  device: { camera: 'back', brightness: 0.5, captions: false, setupDone: true },
+  device: { camera: 'back', brightness: 0.5, captions: false, followUpSeconds: 20, setupDone: true },
 };
 
 const stored = () => JSON.parse(serializeSettings(settings));
@@ -106,4 +106,11 @@ test('reads header lines', () => {
     'X-Id': '1',
   });
   expect(parseHeaders('no colon')).toBeNull();
+});
+
+test('settings saved without the follow-up time get the default', () => {
+  const device = { camera: 'back', brightness: 0.5, captions: false, setupDone: true };
+  expect(parseSettings({ device }).device).toEqual({ ...device, followUpSeconds: 10 });
+  expect(parseSettings({ device: { followUpSeconds: 0 } }).device.followUpSeconds).toBe(0);
+  expect(parseSettings({ device: { followUpSeconds: 7 } }).device.followUpSeconds).toBe(10);
 });

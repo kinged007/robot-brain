@@ -33,6 +33,9 @@ const audioOut = gateAudioOut(createAudioOut(), (signal) => listener.readyForPla
 
 let brain: Brain | null = null;
 let config: { brain: BrainConfig; wakePhrase: string } | null = null;
+let followUpSeconds = 0;
+// A follow-up capture can be noise, so the screen changes only when it turns out to have words.
+let unheard = false;
 
 function create(): Brain {
   const created = createBrain({
@@ -44,10 +47,23 @@ function create(): Brain {
     events: {
       onState: (state) => dispatch({ type: 'state', state }),
       onExpression: (expression) => dispatch({ type: 'expression', expression }),
-      onTranscript: (text) => dispatch({ type: 'transcript', text }),
+      onTranscript: (text) => {
+        if (unheard) dispatch({ type: 'wake' });
+        unheard = false;
+        listener.closeFollowUp();
+        dispatch({ type: 'transcript', text });
+      },
       onReply: (text) => dispatch({ type: 'reply', text }),
       onDiscard: () => dispatch({ type: 'error', message: 'Ignored: no wake phrase heard' }),
       onError: (message) => dispatch({ type: 'error', message }),
+      onTurnEnd: (ended) => {
+        if (ended) {
+          listener.closeFollowUp();
+          // Closes the capture of "shut up" now, unless the user is still speaking.
+          void listener.readyForPlayback(new AbortController().signal);
+        } else if (unheard) listener.resumeFollowUp();
+        else if (followUpSeconds) listener.openFollowUp(followUpSeconds);
+      },
     },
   });
   if (config) created.configure(config.brain, config.wakePhrase);
@@ -64,18 +80,22 @@ function withBrain(call: (brain: Brain) => void): void {
 }
 
 export const assistant = {
-  configure(brainConfig: BrainConfig, wakePhrase: string): void {
+  configure(brainConfig: BrainConfig, wakePhrase: string, followUp: number): void {
+    followUpSeconds = followUp;
     config = { brain: brainConfig, wakePhrase };
     if (brain) withBrain((b) => b.configure(brainConfig, wakePhrase));
   },
-  wake(captureId: number): void {
-    dispatch({ type: 'wake' });
-    withBrain((b) => b.wake(captureId));
+  wake(captureId: number, followUp = false): void {
+    unheard = followUp;
+    if (!followUp) dispatch({ type: 'wake' });
+    withBrain((b) => b.wake(captureId, followUp));
   },
   capture(captureId: number, wav: Uint8Array): void {
     withBrain((b) => b.capture(captureId, wav));
   },
   sendText(text: string): void {
+    unheard = false;
+    listener.discardCapture();
     dispatch({ type: 'sent', text });
     withBrain((b) => b.sendText(text));
   },
@@ -88,6 +108,7 @@ export const assistant = {
     dispatch({ type: 'state', state: 'idle' });
   },
   forget(): void {
+    listener.closeFollowUp();
     if (brain) withBrain((b) => b.forget());
     dispatch({ type: 'forget' });
   },

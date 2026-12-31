@@ -86,6 +86,8 @@ export type BrainEvents = {
   /** The transcript did not contain the wake phrase, so the capture was dropped. */
   onDiscard(transcript: string): void;
   onError(message: string): void;
+  /** A spoken turn has finished, including its speech. `ended`: the person wanted the robot to stop. */
+  onTurnEnd(ended: boolean): void;
 };
 
 export type BrainDeps = {
@@ -100,8 +102,11 @@ export type BrainDeps = {
 
 export interface Brain {
   configure(config: BrainConfig, wakePhrase: string): void;
-  /** Stops speech and movement at once. `captureId` is new for each wake. */
-  wake(captureId: number): void;
+  /**
+   * Stops speech and movement at once. `captureId` is new for each wake.
+   * `followUp`: spoken without the wake phrase, in a conversation that is still open.
+   */
+  wake(captureId: number, followUp?: boolean): void;
   /** A later capture with the same id starts with the same audio and replaces the earlier one. */
   capture(captureId: number, wav: Uint8Array): void;
   sendText(text: string): void;

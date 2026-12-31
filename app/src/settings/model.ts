@@ -15,6 +15,8 @@ export type DeviceSettings = {
   /** Screen brightness in Bot mode, from 0 to 1. */
   brightness: number;
   captions: boolean;
+  /** How long speech without the wake word is heard after a reply. Zero is off. */
+  followUpSeconds: number;
   setupDone: boolean;
 };
 
@@ -22,6 +24,7 @@ export type AppSettings = { brain: BrainConfig; device: DeviceSettings };
 
 export const BUILT_IN_TOOLS: BuiltInTool[] = ['move', 'turn', 'stop', 'look', 'set_expression'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
+export const FOLLOW_UP_SECONDS = [0, 5, 10, 20, 30];
 
 /**
  * Some servers count `max_tokens` against a per-minute limit in advance. Anthropic counts thinking
@@ -45,7 +48,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     httpTools: [],
     discardWithoutPhrase: true,
   },
-  device: { camera: 'front', brightness: 0.2, captions: true, setupDone: false },
+  device: { camera: 'front', brightness: 0.2, captions: true, followUpSeconds: 10, setupDone: false },
 };
 
 type Json = Record<string, unknown>;
@@ -168,6 +171,8 @@ export function parseSettings(value: unknown): AppSettings {
           ? brightness
           : defaults.device.brightness,
       captions: bool(device.captions, defaults.device.captions),
+      followUpSeconds:
+        FOLLOW_UP_SECONDS.find((s) => s === device.followUpSeconds) ?? defaults.device.followUpSeconds,
       setupDone: bool(device.setupDone, defaults.device.setupDone),
     },
   };

@@ -27,6 +27,10 @@ const mockWorld = {
   started: 0,
   spoken: 0,
   realBrain: false,
+  /** Every upload to the fake speech-to-text server, as text. */
+  uploads: [] as string[],
+  /** Calls of `end_conversation` instead of the reply. */
+  end: false,
 };
 
 jest.mock('expo-audio', () => ({
@@ -120,9 +124,9 @@ jest.mock('../../brain', () => ({
       configure() {},
       forget: interrupt,
       sendText() {},
-      wake() {
+      wake(_captureId: number, followUp?: boolean) {
         cancelled = false;
-        interrupt();
+        if (!followUp) interrupt();
       },
       cancel() {
         cancelled = true;
@@ -135,7 +139,9 @@ jest.mock('../../brain', () => ({
         const heard = mockSpoken(new Set(levels.slice(levels.lastIndexOf(PHRASE) + 1)));
         mockWorld.captures.push(heard);
         await sleep(500);
-        if (!heard || heard === command) return;
+        if (!heard) return deps.events.onTurnEnd(false);
+        if (heard === command) return;
+        deps.events.onTranscript(heard);
         turn.abort();
         const mine = (turn = new AbortController());
         command = heard;
@@ -146,6 +152,7 @@ jest.mock('../../brain', () => ({
         if (mine.signal.aborted) return;
         mockWorld.replies.push(heard);
         await deps.audioOut.speak('Turned left.', undefined, mine.signal);
+        if (!mine.signal.aborted) deps.events.onTurnEnd(false);
       },
     };
   },
@@ -175,9 +182,10 @@ async function mockServer(url: string, init: RequestInit) {
   if (!transcription) {
     mockWorld.turns.push(JSON.parse(init.body as string).messages.at(-1).content);
     mockWorld.replies.push('Turned left.');
-    return stream([openaiReply('Turned left.')]);
+    return stream([mockWorld.end ? openaiReply('', [['end_conversation', {}]]) : openaiReply('Turned left.')]);
   }
   const body = init.body as Uint8Array;
+  mockWorld.uploads.push(String.fromCharCode(...body.subarray(0, 400)));
   // The multipart header holds the word "data" too, so the file is found by its own first bytes.
   const wav = body.findIndex((_, i) => String.fromCharCode(...body.subarray(i, i + 4)) === 'RIFF');
   const levels = new Set(mockLevels(body.subarray(wav)));
@@ -188,14 +196,14 @@ async function mockServer(url: string, init: RequestInit) {
 
 type Script = (ms: number) => number;
 
-async function start() {
+async function start(followUpSeconds = 10) {
   jest.resetModules();
   // Required after the reset, so that each test has a new listener.
   /* eslint-disable @typescript-eslint/no-require-imports */
   const { listener } = require('../../listener/listener') as typeof import('../../listener/listener');
   const { assistant } = require('../assistant') as typeof import('../assistant');
   /* eslint-enable @typescript-eslint/no-require-imports */
-  if (mockWorld.realBrain) assistant.configure(config(), 'hey robot');
+  assistant.configure(config(), 'hey robot', followUpSeconds);
   const stream = { start: async () => {}, stop: () => {} };
   const detach = listener.attach(stream as never);
   listener.listen({ onWake: assistant.wake, onCapture: assistant.capture });
@@ -248,6 +256,8 @@ beforeEach(() => {
     started: 0,
     spoken: 0,
     realBrain: false,
+    uploads: [],
+    end: false,
   });
 });
 
@@ -364,4 +374,130 @@ test('speech starts at once without microphone permission', async () => {
   void mockWorld.deps.audioOut.speak('Hello', undefined, new AbortController().signal);
   await jest.advanceTimersByTimeAsync(0);
   expect(mockWorld.started).toBe(1);
+});
+
+// The reply to "turn" is spoken from about 3200 to 4700 ms in `replied`, and the window is then open.
+const replied =
+  (...sounds: [number, number, number][]): Script =>
+  (ms) => {
+    const sound = sounds.find(([from, to]) => ms >= from && ms < to);
+    return sound ? sound[2] : spoken(500)(ms);
+  };
+
+/** Runs the first turn, and returns the time at which the reply has just finished. */
+async function afterReply(script: Script): Promise<number> {
+  let at = 1500;
+  await app.run(at, script, [1200]);
+  while (!mockWorld.spoken) await app.run((at += 50), script);
+  return at;
+}
+
+const followUps = [false, true].map((real) => [real ? 'real' : 'fake', real] as const);
+
+describe.each(followUps)('follow-up with the %s brain', (_name, real) => {
+  beforeEach(() => {
+    mockWorld.realBrain = real;
+  });
+
+  const setUp = async () => {
+    app = await start();
+    return afterReply(replied());
+  };
+
+  test('speech after the reply starts a turn without the wake word', async () => {
+    const end = await setUp();
+    expect(app.listener.getSnapshot().followUp).toBe(true);
+    await app.run(end + 6000, replied([end + 2000, end + 2600, MORE]));
+    expect(mockWorld.turns).toEqual(['turn', 'more']);
+    expect(mockWorld.captures.join('|')).not.toContain('echo');
+  });
+
+  test('speech that starts inside the guard is kept whole', async () => {
+    const end = await setUp();
+    // Only the first 100 ms have the second word.
+    await app.run(end + 5000, replied([end + 100, end + 200, MORE], [end + 200, end + 900, COMMAND]));
+    expect(mockWorld.turns).toEqual(['turn', 'turn more']);
+  });
+
+  test('a sound that ends inside the guard starts nothing', async () => {
+    const end = await setUp();
+    const captures = mockWorld.captures.length;
+    await app.run(end + 3000, replied([end, end + 300, ECHO]));
+    expect(mockWorld.captures).toHaveLength(captures);
+    expect(app.listener.getSnapshot()).toMatchObject({ capturing: false, followUp: true });
+  });
+
+  test('silence closes the window', async () => {
+    const end = await setUp();
+    await app.run(end + 9500);
+    expect(app.listener.getSnapshot().followUp).toBe(true);
+    await app.run(end + 10500);
+    expect(app.listener.getSnapshot().followUp).toBe(false);
+    const captures = mockWorld.captures.length;
+    await app.run(end + 14000, replied([end + 11000, end + 11600, MORE]));
+    expect(mockWorld.captures).toHaveLength(captures);
+  });
+
+  test('captures without words do not extend the window', async () => {
+    const end = await setUp();
+    // A level that has no word in the fake server.
+    const noise = [1000, 4000, 7000].map(
+      (at): [number, number, number] => [end + at, end + at + 500, 0.2],
+    );
+    await app.run(end + 9500, replied(...noise));
+    expect(app.listener.getSnapshot().followUp).toBe(true);
+    await app.run(end + 10500, replied(...noise));
+    expect(app.listener.getSnapshot().followUp).toBe(false);
+    expect(mockWorld.turns).toEqual(['turn']);
+  });
+
+  test('the wake word works inside the window', async () => {
+    const end = await setUp();
+    const captures = mockWorld.captures.length;
+    // Later than the pre-roll, so that the fake server does not hear the reply before the phrase.
+    const again = replied([end + 2000, end + 2600, PHRASE], [end + 2600, end + 3200, MORE]);
+    await app.run(end + 7000, again, [end + 2700]);
+    expect(mockWorld.turns).toEqual(['turn', 'more']);
+    expect(mockWorld.captures.length).toBeGreaterThan(captures);
+    expect(app.listener.getSnapshot().capturing).toBe(false);
+  });
+
+  test.each([
+    ['cancel', (a: typeof app.assistant) => a.cancel()],
+    ['typed text', (a: typeof app.assistant) => a.sendText('hello')],
+  ])('%s closes the window', async (_what, act) => {
+    const end = await setUp();
+    act(app.assistant);
+    expect(app.listener.getSnapshot().followUp).toBe(false);
+    await app.run(end + 12000, replied([end + 4000, end + 4600, MORE]));
+    expect(mockWorld.captures.join('|')).not.toContain('more');
+    expect(app.listener.getSnapshot().followUp).toBe(false);
+  });
+});
+
+test('no window opens when the setting is off', async () => {
+  app = await start(0);
+  await afterReply(replied());
+  await app.run(8000);
+  expect(app.listener.getSnapshot().followUp).toBe(false);
+});
+
+test('end_conversation leaves the window closed', async () => {
+  mockWorld.realBrain = true;
+  mockWorld.end = true;
+  app = await start();
+  await app.run(4500, spoken(500), [1200]);
+  expect(mockWorld.turns).toEqual(['turn']);
+  expect(mockWorld.started).toBe(0);
+  // The capture does not wait for its own time limit.
+  expect(app.listener.getSnapshot()).toMatchObject({ capturing: false, followUp: false });
+});
+
+test('a follow-up is sent without the wake phrase as its prompt', async () => {
+  mockWorld.realBrain = true;
+  app = await start();
+  const end = await afterReply(replied());
+  await app.run(end + 5000, replied([end + 1000, end + 1600, MORE]));
+  expect(mockWorld.uploads[0]).toContain('name="prompt"');
+  expect(mockWorld.uploads.at(-1)).not.toContain('name="prompt"');
 });

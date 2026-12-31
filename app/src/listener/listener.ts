@@ -28,6 +28,8 @@ export type LastCapture = { uri: string; seconds: number; reason: Capture['reaso
 export type Snapshot = {
   status: Status;
   capturing: boolean;
+  /** Speech without the wake word starts a capture. */
+  followUp: boolean;
   wanted: boolean;
   error: string | null;
   backlog: number;
@@ -48,6 +50,7 @@ class Listener {
   private snapshot: Snapshot = {
     status: 'loading',
     capturing: false,
+    followUp: false,
     wanted: true,
     error: null,
     backlog: 0,
@@ -71,11 +74,14 @@ class Listener {
   private checkedAt = 0;
   private saves = Promise.resolve();
   private captureCount = 0;
+  /** Changes on each close and wake, so that a window asked for before it does not open. */
+  private closes = 0;
   private queue = Promise.resolve();
   private wakeEvents = new WakeEvents((error) => this.fail(error));
 
   private machine = new CaptureMachine(CAPTURE_CONFIG, {
     onWake: (keyword) => {
+      this.closes++;
       wakeFeedback(this.snapshot.settings.chime);
       this.update({
         capturing: true,
@@ -85,6 +91,11 @@ class Listener {
       this.persist();
       this.wakeEvents.wake();
     },
+    onFollowUp: () => {
+      this.update({ capturing: true });
+      this.wakeEvents.wake(true);
+    },
+    onWindow: (followUp) => this.update({ followUp }),
     // In order, so that a `pause` capture cannot replace the longer one that follows it.
     onCapture: (capture) => {
       const wav = this.wakeEvents.capture(capture.samples, capture.sampleRate);
@@ -137,9 +148,31 @@ class Listener {
     return this.pipeline.readyForPlayback(signal);
   }
 
-  /** Closes an open capture without handing it over. */
+  /** Closes an open capture without handing it over, and the follow-up window. */
   discardCapture(): void {
+    this.closes++;
     this.machine.discard();
+  }
+
+  /** Takes effect after the audio that is already queued. */
+  openFollowUp(seconds: number): void {
+    this.whileOpen(() => this.machine.openFollowUp(seconds));
+  }
+
+  resumeFollowUp(): void {
+    this.whileOpen(() => this.machine.resumeFollowUp());
+  }
+
+  closeFollowUp(): void {
+    this.closes++;
+    this.machine.closeFollowUp();
+  }
+
+  private whileOpen(change: () => void): void {
+    const closes = this.closes;
+    this.pipeline.run(async () => {
+      if (this.running && closes === this.closes) change();
+    });
   }
 
   onBuffer = (buffer: AudioStreamBuffer) => {

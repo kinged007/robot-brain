@@ -60,6 +60,8 @@ function setup(script: Chunk[], rate = RATE) {
     },
   };
   const machine = new CaptureMachine(CONFIG, {
+    onFollowUp: () => {},
+    onWindow: () => {},
     onWake: (keyword) => wakes.push(keyword),
     onCapture: (capture) => captures.push(capture),
     onEnd: () => ends++,
@@ -224,6 +226,8 @@ describe('a short one-breath command is handed over soon after it ends', () => {
     let now = 0;
     const handovers: { at: number; capture: Capture }[] = [];
     const machine = new CaptureMachine(CAPTURE_CONFIG, {
+      onFollowUp: () => {},
+      onWindow: () => {},
       onWake: () => {},
       onCapture: (capture) => handovers.push({ at: now, capture }),
       onEnd: () => {},

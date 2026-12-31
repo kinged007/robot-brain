@@ -4,6 +4,7 @@ import { face, FaceInput } from '../face';
 const input: FaceInput = {
   healthy: true,
   capturing: false,
+  followUp: false,
   takingPhoto: false,
   state: 'idle',
   expression: 'neutral',
@@ -13,6 +14,7 @@ test('listening, thinking, speaking and idle all differ', () => {
   const faces = [
     face(input),
     face({ ...input, capturing: true }),
+    face({ ...input, followUp: true }),
     face({ ...input, state: 'thinking' }),
     face({ ...input, state: 'speaking' }),
   ].map((f) => JSON.stringify(f.eyes));

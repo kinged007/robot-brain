@@ -63,7 +63,9 @@ export class Pipeline {
       };
       signal.addEventListener('abort', done);
       this.run(async () => {
-        if (!signal.aborted) cancel = this.machine.whenQuiet(done);
+        if (signal.aborted) return;
+        this.machine.closeFollowUp();
+        cancel = this.machine.whenQuiet(done);
       });
     });
   }

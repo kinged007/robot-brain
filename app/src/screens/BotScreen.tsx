@@ -69,6 +69,7 @@ export function BotScreen({ snapshot, onExit }: { snapshot: Snapshot; onExit: ()
         face={face({
           healthy,
           capturing: snapshot.capturing,
+          followUp: snapshot.followUp,
           takingPhoto,
           state: view.state,
           expression: view.expression,

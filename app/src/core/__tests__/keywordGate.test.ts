@@ -86,7 +86,13 @@ function setup({ failRestart = false, wakeOn = [] as number[][] } = {}) {
   };
   const machine = new CaptureMachine(
     { bufferSeconds: 5, preRollSeconds: 2, graceSeconds: 0.4, endSilenceSeconds: 1, noCommandSeconds: 4, maxSeconds: 10 },
-    { onWake: () => {}, onCapture: (c) => captures.push(c), onEnd: () => {} },
+    {
+      onWake: () => {},
+      onFollowUp: () => {},
+      onWindow: () => {},
+      onCapture: (c) => captures.push(c),
+      onEnd: () => {},
+    },
   );
   const pipeline = new Pipeline(machine, recognizer, (e) => errors.push(e));
   let next = 0;

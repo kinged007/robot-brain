@@ -3,7 +3,7 @@ import { Text } from 'react-native';
 
 import type { HttpTool, Provider } from '../brain/types';
 import type { Settings } from '../defaults';
-import { BUILT_IN_TOOLS } from '../settings/model';
+import { BUILT_IN_TOOLS, FOLLOW_UP_SECONDS } from '../settings/model';
 import { updateBrain, updateDevice, useSettings } from '../settings/store';
 import { Button, Chips, Field, Page, Row, styles, Toggle, useBack } from '../ui/components';
 import { ModelChoices } from './ModelChoices';
@@ -91,6 +91,19 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
         ))}
         <Button label="Add tool" onPress={() => setEditing({ kind: 'tool' })} />
       </Row>
+
+      <Text style={styles.heading}>Keep listening after a reply</Text>
+      <Chips
+        options={FOLLOW_UP_SECONDS.map((seconds) => ({
+          value: String(seconds),
+          label: seconds ? `${seconds} s` : 'Off',
+        }))}
+        value={String(device.followUpSeconds)}
+        onSelect={(value) => updateDevice({ followUpSeconds: Number(value) })}
+      />
+      <Text style={styles.detail}>
+        In that time, speech without the wake word is sent to the speech provider.
+      </Text>
 
       <Text style={styles.heading}>Bot mode</Text>
       <Text style={styles.detail}>Camera</Text>

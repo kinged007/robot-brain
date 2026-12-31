@@ -19,6 +19,7 @@ export type Face = { eyes: [Eye, Eye]; motion: Motion };
 export type FaceInput = {
   healthy: boolean;
   capturing: boolean;
+  followUp: boolean;
   takingPhoto: boolean;
   state: BrainState;
   expression: Expression;
@@ -57,7 +58,7 @@ function expressive(color: string, expression: Expression, motion: Motion): Face
   }
 }
 
-export function face({ healthy, capturing, takingPhoto, state, expression }: FaceInput): Face {
+export function face({ healthy, capturing, followUp, takingPhoto, state, expression }: FaceInput): Face {
   if (takingPhoto || state === 'looking') {
     return pair(eye(130, 130, '#ffffff', { ring: 22 }), 'none');
   }
@@ -69,5 +70,6 @@ export function face({ healthy, capturing, takingPhoto, state, expression }: Fac
   if (state === 'transcribing') return pair(eye(110, 44, '#ffd166'), 'scan');
   if (state === 'thinking') return pair(eye(56, 56, '#ffd166'), 'scan');
   if (!healthy) return pair(eye(100, 18, '#d5533a'), 'none');
+  if (followUp) return pair(eye(110, 130, '#4dffb0', { ring: 12 }), 'blink');
   return expressive('#3a7bd5', expression, 'blink');
 }

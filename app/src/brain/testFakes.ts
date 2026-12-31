@@ -108,6 +108,8 @@ export function setup(start: BrainConfig = config()) {
   const log: string[] = [];
   const errors: string[] = [];
   const states: BrainState[] = [];
+  /** `ended` of each `onTurnEnd`. */
+  const ends: boolean[] = [];
 
   const route = (url: string) => {
     if (url.endsWith('/audio/transcriptions')) return transcripts;
@@ -150,6 +152,7 @@ export function setup(start: BrainConfig = config()) {
       onReply: jest.fn(),
       onDiscard: (t) => log.push(`discard ${t}`),
       onError: (e) => errors.push(e),
+      onTurnEnd: (ended) => ends.push(ended),
     },
   };
   const brain = createBrain(deps);
@@ -169,5 +172,5 @@ export function setup(start: BrainConfig = config()) {
     brain.sendText(text);
     await settle();
   };
-  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, capture, hear, say };
+  return { brain, deps, transcripts, replies, speech, requests, chats, log, errors, states, ends, capture, hear, say };
 }

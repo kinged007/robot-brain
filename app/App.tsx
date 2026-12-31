@@ -36,8 +36,8 @@ export default function App() {
 
   const { phrase } = snapshot.settings;
   useEffect(() => {
-    if (loaded) assistant.configure(brain, phrase);
-  }, [brain, phrase, loaded]);
+    if (loaded) assistant.configure(brain, phrase, device.followUpSeconds);
+  }, [brain, phrase, device.followUpSeconds, loaded]);
 
   // Lab tests the wake word only, so it does not send anything to the brain.
   const talking = screen === 'bot' || screen === 'chat';
@@ -58,7 +58,7 @@ export default function App() {
     <>
       <StatusBar style="light" hidden={screen === 'bot'} />
       {screen === 'bot' && <BotScreen snapshot={snapshot} onExit={toLab} />}
-      {screen === 'chat' && <ChatScreen onExit={toLab} />}
+      {screen === 'chat' && <ChatScreen followUp={snapshot.followUp} onExit={toLab} />}
       {screen === 'settings' && <SettingsScreen wake={snapshot.settings} onExit={toLab} />}
       {screen === 'setup' && <SetupScreen onDone={setScreen} />}
       {screen === 'lab' && <LabScreen snapshot={snapshot} onOpen={setScreen} />}

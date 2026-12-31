@@ -14,7 +14,7 @@ import {
 import { openai } from './openai';
 import { systemPrompt } from './prompt';
 import { sentenceSplitter, speaker, Voice } from './speech';
-import { runTool, Toolbox, toolbox } from './tools';
+import { END_CONVERSATION, runTool, Toolbox, toolbox } from './tools';
 import type { Brain, BrainConfig, BrainDeps, BrainState, LlmConfig, Provider, SttConfig } from './types';
 import { afterWakePhrase, normalize } from './wakePhrase';
 
@@ -26,6 +26,7 @@ export const MAX_HISTORY_CHARS = { anthropic: 100_000, openai: 24_000 };
 export const PHOTO_CHARS = 6000;
 
 const INTERRUPTED = '(The user interrupted before you finished.)';
+const ENDED = '(The conversation was ended.)';
 const TOO_MANY_STEPS = 'That took too many steps, so I stopped.';
 const REFUSED = "Sorry, I can't help with that.";
 const CUT_OFF = 'The reply was cut off. Raise the token limit in settings.';
@@ -73,6 +74,8 @@ type Turn = {
   actions: string[];
   sentPhoto: boolean;
   wait: WaitBudget;
+  /** The model ended the conversation. */
+  ended: boolean;
 };
 
 export function historySize(history: Message[]): number {
@@ -91,6 +94,7 @@ export class RobotBrain implements Brain {
   private config: BrainConfig | null = null;
   private wakePhrase = '';
   private wakeId: number | null = null;
+  private followUpId: number | null = null;
   private cancelled = false;
   private history: Message[] = [];
   /** Settings that the conversation so far depends on. */
@@ -103,6 +107,8 @@ export class RobotBrain implements Brain {
   /** The capture whose wake phrase was heard. A longer version of it is not discarded. */
   private phraseHeardFor: number | null = null;
   private listening: AbortController | null = null;
+  /** A turn finished while a capture was being transcribed, so its end is not reported yet. */
+  private unreported = false;
   /** Speech-to-text providers that reject the `prompt` field. */
   private noPrompt = new Set<string>();
 
@@ -113,9 +119,11 @@ export class RobotBrain implements Brain {
     this.wakePhrase = wakePhrase;
   }
 
-  wake(captureId: number): void {
-    this.interrupt();
+  wake(captureId: number, followUp = false): void {
+    // Speech without the wake word can be noise, so it stops nothing until it has words.
+    if (!followUp) this.interrupt();
     this.wakeId = captureId;
+    this.followUpId = followUp ? captureId : null;
     this.cancelled = false;
   }
 
@@ -135,6 +143,7 @@ export class RobotBrain implements Brain {
     const command = text.trim();
     if (!command) return;
     this.listening?.abort();
+    this.listening = null;
     this.deps.events.onTranscript(command);
     this.start(command, null, waitBudget());
   }
@@ -143,15 +152,21 @@ export class RobotBrain implements Brain {
     if (this.cancelled || (this.wakeId !== null && captureId !== this.wakeId)) return;
     this.listening?.abort();
     const listening = (this.listening = new AbortController());
-    this.hear(captureId, wav, listening.signal).catch((error) => {
-      if (listening.signal.aborted) return;
-      this.report(error);
-      if (!this.turn?.running) this.setState('idle');
-    });
+    this.hear(captureId, wav, listening.signal)
+      .catch((error) => {
+        if (listening.signal.aborted) return;
+        this.report(error);
+        if (!this.turn?.running) this.setState('idle');
+      })
+      .finally(() => {
+        if (this.listening === listening) this.listening = null;
+      });
   }
 
   private interrupt(): void {
+    this.unreported = false;
     this.listening?.abort();
+    this.listening = null;
     this.turn?.abort.abort();
     this.stopBody();
     this.setState('idle');
@@ -188,16 +203,24 @@ export class RobotBrain implements Brain {
     if (!this.turn?.running) this.setState('transcribing');
     const server = await abortable(this.server(config.providers, config.stt.providerId, config.stt.model), signal);
     const wait = waitBudget();
-    const transcript = await this.transcribe(server, config.stt, wav, wait, signal);
+    const followUp = this.followUpId === captureId;
+    // Whisper can repeat its prompt on noise, so a follow-up is sent without one.
+    const prompt = followUp ? undefined : this.wakePhrase;
+    const transcript = await this.transcribe(server, config.stt, wav, wait, signal, prompt);
     if (signal.aborted) return;
 
     const matched = afterWakePhrase(transcript, this.wakePhrase);
     if (matched !== null) this.phraseHeardFor = captureId;
-    const discard = matched === null && config.discardWithoutPhrase && this.phraseHeardFor !== captureId;
+    const discard =
+      !followUp && matched === null && config.discardWithoutPhrase && this.phraseHeardFor !== captureId;
     const command = discard ? '' : (matched ?? transcript);
     if (discard) this.deps.events.onDiscard(transcript);
-    if (!command || (earlier && normalize(earlier.command) === normalize(command))) {
-      if (!this.turn?.running) this.setState('idle');
+    if (!normalize(command) || (earlier && normalize(earlier.command) === normalize(command))) {
+      if (!this.turn?.running) {
+        this.setState('idle');
+        if (followUp || this.unreported) this.deps.events.onTurnEnd(false);
+        this.unreported = false;
+      }
       return;
     }
     if (earlier) {
@@ -212,20 +235,21 @@ export class RobotBrain implements Brain {
     this.start(command, captureId, wait);
   }
 
-  /** The wake phrase is sent as the prompt, so that the model knows how to spell it. */
+  /** The prompt is the wake phrase, so that the model knows how to spell it. */
   private async transcribe(
     server: Server,
     stt: SttConfig,
     wav: Uint8Array,
     wait: WaitBudget,
     signal: AbortSignal,
+    prompt: string | undefined,
   ): Promise<string> {
     const send = (prompt?: string) =>
       waitingForLimit(() => transcribe(this.deps.fetch, server, stt, wav, signal, prompt), wait, signal);
     const key = JSON.stringify([server.provider.id, server.provider.baseUrl]);
-    if (this.noPrompt.has(key)) return send();
+    if (!prompt || this.noPrompt.has(key)) return send();
     try {
-      return await send(this.wakePhrase);
+      return await send(prompt);
     } catch (error) {
       if (!(error instanceof BrainError && (error.status === 400 || error.status === 422))) throw error;
       const transcript = await send();
@@ -252,17 +276,27 @@ export class RobotBrain implements Brain {
       actions: [],
       sentPhoto: false,
       wait,
+      ended: false,
     };
     this.turn = turn;
+    this.unreported = false;
     // The previous turn finishes writing to the history before this one reads it.
     turn.done = (previous?.done ?? Promise.resolve()).then(async () => {
+      let finished = false;
       try {
         if (!turn.abort.signal.aborted) await this.run(turn);
+        finished = !turn.abort.signal.aborted;
       } catch (error) {
         if (!turn.abort.signal.aborted) this.report(error);
       } finally {
         turn.running = false;
-        if (this.turn === turn) this.setState('idle');
+        if (this.turn === turn) {
+          this.setState('idle');
+          if (finished && turn.captureId !== null) {
+            if (this.listening && !turn.ended) this.unreported = true;
+            else this.deps.events.onTurnEnd(turn.ended);
+          }
+        }
       }
     });
   }
@@ -339,10 +373,14 @@ export class RobotBrain implements Brain {
     const history = turn.history!;
     const { signal } = turn.abort;
     const { events } = this.deps;
-    const voice = await this.voice(config, signal);
+    // Ends the speech alone, when the model ends the conversation.
+    const silence = new AbortController();
+    const forward = () => silence.abort();
+    signal.addEventListener('abort', forward);
+    const voice = await this.voice(config, silence.signal);
     const speech = speaker(
       voice,
-      signal,
+      silence.signal,
       () => this.setState('speaking'),
       (error, fallback) => {
         const reason = error instanceof BrainError ? error.message : 'Playback failed.';
@@ -388,8 +426,19 @@ export class RobotBrain implements Brain {
       for (let round = 0; ; round++) {
         if (reply) reply += ' ';
         const answer = await request();
-        splitter.flush();
         if (signal.aborted) throw abortError();
+        if (answer.stop !== 'refusal' && answer.calls.some(({ name }) => name === END_CONVERSATION.name)) {
+          silence.abort();
+          this.stopBody();
+          turn.ended = true;
+          const results = answer.calls.map(({ id, name }) => ({
+            id,
+            content: name === END_CONVERSATION.name ? 'Done.' : 'Not run: the conversation was ended.',
+          }));
+          history.push(answer.message!, ...chat.results(results), chat.assistant(ENDED));
+          break;
+        }
+        splitter.flush();
 
         if (answer.stop === 'refusal') {
           history.length = turn.start;
@@ -437,6 +486,7 @@ export class RobotBrain implements Brain {
     } finally {
       // Speech that is still queued must not run into the next turn.
       await abortable(speech.done(), signal);
+      signal.removeEventListener('abort', forward);
     }
   }
 
