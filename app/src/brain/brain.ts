@@ -41,6 +41,8 @@ const NO_VISION =
 const PHOTO_LIMIT = /too many|too large|more than|at most|maximum|exceed/i;
 
 const MIN_RETRY_TOKENS = 512;
+/** A longer wait for a rate limit is avoided by dropping the older conversation. */
+const DROP_INSTEAD_MS = 5000;
 /** How much of what was said stays when a long task starts its history again. */
 const SAID_CHARS = 1000;
 
@@ -172,6 +174,9 @@ export class RobotBrain implements Brain {
   private facts: readonly string[] | null = null;
   /** Counts `forget`, so that a turn from before it is not remembered. */
   private forgotten = 0;
+  /** A line that was said outside a conversation, until a conversation has been told. */
+  private said: { line: string; at: number } | null = null;
+  private saying: AbortController | null = null;
 
   constructor(private deps: BrainDeps) {}
 
@@ -200,6 +205,36 @@ export class RobotBrain implements Brain {
     this.history = [];
     this.notes = [];
     this.turn = null;
+    this.said = null;
+  }
+
+  say(line: string, cancel: AbortSignal): void {
+    const { config } = this;
+    if (!config || cancel.aborted || this.state !== 'idle' || this.turn?.running || this.listening) return;
+    const saying = (this.saying = new AbortController());
+    const { signal } = saying;
+    const stop = () => saying.abort();
+    cancel.addEventListener('abort', stop);
+    const start = () => {
+      this.said = { line, at: Date.now() };
+      this.setState('speaking');
+    };
+    this.voice(config, signal)
+      .then(async (voice) => {
+        const speech = speaker(voice, signal, start, this.speechFailed);
+        speech.add(line);
+        await speech.done();
+      })
+      .catch((error) => {
+        if (!signal.aborted) this.report(error);
+      })
+      .finally(() => {
+        cancel.removeEventListener('abort', stop);
+        // A wake, a tap or a command has set the state itself.
+        if (this.saying !== saying) return;
+        this.saying = null;
+        this.setState('idle');
+      });
   }
 
   sendText(text: string): void {
@@ -230,9 +265,15 @@ export class RobotBrain implements Brain {
     this.unreported = false;
     this.listening?.abort();
     this.listening = null;
+    this.stopSaying();
     this.turn?.abort.abort();
     this.stopBody();
     this.setState('idle');
+  }
+
+  private stopSaying(): void {
+    this.saying?.abort();
+    this.saying = null;
   }
 
   private stopBody(): void {
@@ -325,6 +366,7 @@ export class RobotBrain implements Brain {
   }
 
   private start(command: string, captureId: number | null, wait: WaitBudget): void {
+    this.stopSaying();
     const previous = this.turn;
     if (previous?.running) {
       previous.abort.abort();
@@ -424,10 +466,16 @@ export class RobotBrain implements Brain {
       const note = done.length
         ? `[You already did this: ${done.join('; ')}. Do not repeat movements or changes unless asked.]\n`
         : '';
-      history.push(chat.user(earlier + note + turn.command));
+      const { said } = this;
+      const remark =
+        said && Date.now() - said.at < IDLE_RESET_MS
+          ? `[Before this you heard a noise and said "${said.line}" on your own.]\n`
+          : '';
+      history.push(chat.user(earlier + remark + note + turn.command));
 
       try {
         await this.converse(turn, config, llm, server, chat, system, tools);
+        if (this.said === said) this.said = null;
         return;
       } catch (error) {
         if (signal.aborted) {
@@ -484,15 +532,7 @@ export class RobotBrain implements Brain {
     const forward = () => silence.abort();
     signal.addEventListener('abort', forward);
     const voice = await this.voice(config, silence.signal);
-    const speech = speaker(
-      voice,
-      silence.signal,
-      () => this.setState('speaking'),
-      (error, fallback) => {
-        const reason = error instanceof BrainError ? error.message : 'Playback failed.';
-        events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
-      },
-    );
+    const speech = speaker(voice, silence.signal, () => this.setState('speaking'), this.speechFailed);
     const context = {
       deps: this.deps,
       toolbox: tools,
@@ -508,7 +548,8 @@ export class RobotBrain implements Brain {
         try {
           const send = () =>
             chat.send({ fetch: this.deps.fetch, server, llm, system, tools: tools.specs, history, signal, onText });
-          return await waitingForLimit(send, turn.wait, signal);
+          const droppable = turn.start && server.provider.schema === 'openai';
+          return await waitingForLimit(send, turn.wait, signal, droppable ? DROP_INSTEAD_MS : undefined);
         } catch (error) {
           if (!(error instanceof BrainError && error.status) || cannotSee(turn, error) || rejectsTools(error)) {
             throw error;
@@ -642,6 +683,11 @@ export class RobotBrain implements Brain {
       signal.removeEventListener('abort', forward);
     }
   }
+
+  private speechFailed = (error: unknown, fallback: boolean): void => {
+    const reason = error instanceof BrainError ? error.message : 'Playback failed.';
+    this.deps.events.onError(fallback ? `Speech failed, using the device voice. ${reason}` : `Speech failed. ${reason}`);
+  };
 
   /** A speech server that cannot be set up is reported, and the device voice is used. */
   private async voice(config: BrainConfig, signal: AbortSignal): Promise<Voice> {

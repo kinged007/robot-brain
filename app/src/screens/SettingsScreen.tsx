@@ -169,6 +169,17 @@ export function SettingsScreen({ wake, onExit }: { wake: Settings; onExit: () =>
         value={String(device.sleepAfterMinutes)}
         onSelect={(value) => updateDevice({ sleepAfterMinutes: Number(value) })}
       />
+      <Text style={styles.detail}>React to sounds</Text>
+      <Chips
+        options={[
+          { value: 'off', label: 'Off' },
+          { value: 'face', label: 'Face only' },
+          { value: 'voice', label: 'Face and voice' },
+        ]}
+        value={device.sounds}
+        onSelect={(sounds) => updateDevice({ sounds })}
+      />
+      <Text style={styles.detail}>Sounds are measured on the phone and not sent.</Text>
 
       <Text style={styles.heading}>Wake word</Text>
       <WakeSettings settings={wake} />

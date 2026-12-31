@@ -52,14 +52,19 @@ export function overLimit(detail: string): boolean {
 }
 
 /** Repeats a request that was rejected by a short rate limit. */
-export async function waitingForLimit<T>(send: () => Promise<T>, budget: WaitBudget, signal: AbortSignal): Promise<T> {
+export async function waitingForLimit<T>(
+  send: () => Promise<T>,
+  budget: WaitBudget,
+  signal: AbortSignal,
+  maxWaitMs = MAX_WAIT_MS,
+): Promise<T> {
   for (;;) {
     try {
       return await send();
     } catch (error) {
       if (!(error instanceof BrainError && error.status === 429 && error.retryMs !== undefined)) throw error;
       const ms = Math.max(error.retryMs, MIN_WAIT_MS);
-      if (ms > MAX_WAIT_MS || ms > budget.left || overLimit(error.detail)) throw error;
+      if (ms > maxWaitMs || ms > budget.left || overLimit(error.detail)) throw error;
       budget.left -= ms;
       await pause(ms, signal);
     }

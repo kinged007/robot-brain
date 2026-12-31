@@ -5,6 +5,7 @@ import { Brain, BrainConfig, createBrain } from '../brain';
 import { createAudioOut } from '../device/audioOut';
 import { createSimulatedBody } from '../device/body';
 import { camera } from '../device/camera';
+import { createRemarks } from '../core/surroundings';
 import { listener } from '../listener/listener';
 import { getApiKey } from '../settings/store';
 import { createStore } from '../ui/createStore';
@@ -21,6 +22,8 @@ let errorTimer: ReturnType<typeof setTimeout>;
 
 function dispatch(event: ViewEvent): void {
   store.set(reduce(store.get(), event));
+  const { state, action } = store.get();
+  listener.setBusy(state !== 'idle' || action !== null);
   if (event.type === 'error' && event.message) {
     clearTimeout(errorTimer);
     errorTimer = setTimeout(() => dispatch({ type: 'error', message: null }), ERROR_MS);
@@ -36,6 +39,7 @@ let brain: Brain | null = null;
 let config: { brain: BrainConfig; wakePhrase: string } | null = null;
 let followUpSeconds = 0;
 let restored = false;
+const remarkOnNoise = createRemarks();
 // A follow-up capture can be noise, so the screen changes only when it turns out to have words.
 let unheard = false;
 
@@ -99,6 +103,11 @@ export const assistant = {
   },
   capture(captureId: number, wav: Uint8Array): void {
     withBrain((b) => b.capture(captureId, wav));
+  },
+  /** Sometimes says something about a noise. `signal` aborts when someone speaks first. */
+  remark(signal: AbortSignal): void {
+    const line = remarkOnNoise(new Date());
+    if (line) withBrain((b) => b.say(line, signal));
   },
   sendText(text: string): void {
     unheard = false;

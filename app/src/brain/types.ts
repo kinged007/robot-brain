@@ -144,6 +144,11 @@ export interface Brain {
   /** A later capture with the same id starts with the same audio and replaces the earlier one. */
   capture(captureId: number, wav: Uint8Array): void;
   sendText(text: string): void;
+  /**
+   * Says a line of the app's own, unless the robot is busy or `signal` aborts first. It starts no
+   * conversation, and the next one is told about it.
+   */
+  say(line: string, signal: AbortSignal): void;
   /** Stops speech, movement and any request. */
   cancel(): void;
   /** Clears the conversation. */

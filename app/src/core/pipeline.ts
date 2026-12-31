@@ -31,6 +31,7 @@ export class Pipeline {
     private recognizer: Recognizer,
     private onError: (error: unknown) => void,
     private onBacklog: (seconds: number) => void = () => {},
+    private onAudio: (samples: Float32Array, sampleRate: number, speech: boolean) => void = () => {},
   ) {}
 
   push(samples: Float32Array, sampleRate: number): void {
@@ -128,6 +129,7 @@ export class Pipeline {
       keyword = await this.spot(new Float32Array(0), sampleRate);
       if (keyword) this.machine.wake(keyword);
     }
+    this.onAudio(samples, sampleRate, speech);
   }
 
   /** Returns the audio for the spotter: a new stream also hears what came before the chunk. */

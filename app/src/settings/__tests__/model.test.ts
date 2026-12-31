@@ -40,6 +40,7 @@ const settings: AppSettings = {
     followUpSeconds: 20,
     eyeColor: '#ff5fae',
     sleepAfterMinutes: 0,
+    sounds: 'face',
     setupDone: true,
   },
 };

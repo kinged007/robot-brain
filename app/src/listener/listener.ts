@@ -13,9 +13,11 @@ import RecordingFeedback from '../../modules/recording-feedback';
 import { Capture, CaptureMachine } from '../core/captureMachine';
 import { Pipeline } from '../core/pipeline';
 import { isRecording } from '../core/recordings';
+import { Noise, Surroundings } from '../core/surroundings';
 import { WakeEvents, WakeListener } from '../core/wakeEvents';
 import { audioMissing, CHECK_MS } from '../core/watchdog';
 import { CAPTURE_CONFIG, DEFAULT_SETTINGS, Settings } from '../defaults';
+import { createStore } from '../ui/createStore';
 import { prepareChime, wakeFeedback } from './feedback';
 import { initSpotter, loadModels, recognizer } from './recognizer';
 import { Counts, load, save } from './store';
@@ -30,6 +32,10 @@ export type Snapshot = {
   capturing: boolean;
   /** Speech without the wake word starts a capture. */
   followUp: boolean;
+  /** The last sudden noise that the robot reacts to. `id` is new for each one. */
+  noise: { id: number; loud: boolean } | null;
+  /** People have been talking nearby for a while. */
+  voices: boolean;
   wanted: boolean;
   error: string | null;
   backlog: number;
@@ -39,6 +45,13 @@ export type Snapshot = {
   lastCapture: LastCapture | null;
   settings: Settings;
   counts: Counts;
+};
+
+/** For the Lab screen. Not part of the snapshot, because it changes with every chunk. */
+export type Levels = {
+  level: number | null;
+  usual: number | null;
+  noise: (Noise & { time: Date }) | null;
 };
 
 const RESTART_MS = 3000;
@@ -51,6 +64,8 @@ class Listener {
     status: 'loading',
     capturing: false,
     followUp: false,
+    noise: null,
+    voices: false,
     wanted: true,
     error: null,
     backlog: 0,
@@ -78,6 +93,12 @@ class Listener {
   private closes = 0;
   private queue = Promise.resolve();
   private wakeEvents = new WakeEvents((error) => this.fail(error));
+  private surroundings = new Surroundings();
+  private reactsToSounds = false;
+  private busy = false;
+  private noises = 0;
+  private remarkSubscribers = new Set<(signal: AbortSignal) => void>();
+  readonly levels = createStore<Levels>({ level: null, usual: null, noise: null });
 
   private machine = new CaptureMachine(CAPTURE_CONFIG, {
     onWake: (keyword) => {
@@ -101,7 +122,11 @@ class Listener {
       const wav = this.wakeEvents.capture(capture.samples, capture.sampleRate);
       this.saves = this.saves.then(() => this.saveCapture(capture, wav));
     },
-    onEnd: () => this.update({ capturing: false }),
+    onEnd: () => {
+      // The chime and the vibration of the wake can outlast a short capture.
+      this.surroundings.hold();
+      this.update({ capturing: false });
+    },
   });
 
   private pipeline = new Pipeline(
@@ -112,6 +137,7 @@ class Listener {
       const backlog = Math.round(seconds * 10) / 10;
       this.update({ backlog, maxBacklog: Math.max(backlog, this.snapshot.maxBacklog) });
     },
+    (samples, sampleRate, speech) => this.sense(samples, sampleRate, speech),
   );
 
   subscribe = (subscriber: () => void) => {
@@ -126,6 +152,45 @@ class Listener {
   /** Wake and capture events. Returns the function that unsubscribes. */
   listen(subscriber: WakeListener): () => void {
     return this.wakeEvents.subscribe(subscriber);
+  }
+
+  /** Off: `noise` and `voices` of the snapshot stay as they are, and there are no remarks. */
+  reactToSounds(react: boolean): void {
+    this.reactsToSounds = react;
+    if (!react) this.update({ voices: false });
+  }
+
+  /** The brain or the body is active, so that what is heard can be the robot itself. */
+  setBusy(busy: boolean): void {
+    if (busy === this.busy) return;
+    this.busy = busy;
+    this.surroundings.hold();
+  }
+
+  /** A touch on the screen is heard as a knock. */
+  touched = () => this.surroundings.hold();
+
+  /** A moment at which the robot may say something about a noise. Returns the unsubscribe function. */
+  onRemark(subscriber: (signal: AbortSignal) => void): () => void {
+    this.remarkSubscribers.add(subscriber);
+    return () => {
+      this.remarkSubscribers.delete(subscriber);
+    };
+  }
+
+  private sense(samples: Float32Array, sampleRate: number, speech: boolean): void {
+    const busy = this.busy || this.machine.capturing;
+    const { noise, remark } = this.surroundings.add(samples, sampleRate, speech, busy);
+    const { level, usual, voices } = this.surroundings;
+    this.levels.set({
+      level,
+      usual,
+      noise: noise ? { ...noise, time: new Date() } : this.levels.get().noise,
+    });
+    if (!this.reactsToSounds) return;
+    this.update({ voices });
+    if (noise) this.update({ noise: { id: ++this.noises, loud: noise.loud } });
+    if (remark) this.remarkSubscribers.forEach((subscriber) => subscriber(remark));
   }
 
   /** Returns the cleanup function. */
@@ -331,7 +396,8 @@ class Listener {
     this.stream?.stop();
     this.stoppedAt = Date.now();
     this.pipeline.restart();
-    this.update({ backlog: 0 });
+    this.pipeline.run(async () => this.surroundings.reset());
+    this.update({ backlog: 0, voices: false });
   }
 
   private checkAudio(): void {
